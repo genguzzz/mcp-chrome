@@ -65,7 +65,14 @@ export async function validateRootPath(rootPath: string): Promise<PathValidation
     : path.resolve(process.cwd(), trimmed);
 
   // Security check: ensure path is under allowed base directories
-  const isAllowed = ALLOWED_BASE_DIRS.some((base) => absolute.startsWith(path.resolve(base)));
+  // Compare whole path segments: a bare startsWith also accepts siblings like `<base>-evil`
+  const isAllowed = ALLOWED_BASE_DIRS.some((base) => {
+    const resolvedBase = path.resolve(base);
+    return (
+      absolute === resolvedBase ||
+      absolute.startsWith(resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep)
+    );
+  });
 
   if (!isAllowed) {
     return {

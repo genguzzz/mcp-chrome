@@ -5,6 +5,13 @@ import { NativeMessageType } from 'chrome-mcp-shared';
 import { TIMEOUTS } from './constant';
 import fileHandler from './file-handler';
 
+/**
+ * Chrome rejects any single message from a native host larger than 1 MB and
+ * tears down the whole native port when it sees one, which kills the bridge
+ * (and every MCP session on it). Never write such a message.
+ */
+const MAX_OUTGOING_MESSAGE_BYTES = 1024 * 1024;
+
 interface PendingRequest {
   resolve: (value: any) => void;
   reject: (reason?: any) => void;
@@ -14,6 +21,7 @@ interface PendingRequest {
 export class NativeMessagingHost {
   private associatedServer: Server | null = null;
   private pendingRequests: Map<string, PendingRequest> = new Map();
+  private cleaningUp = false;
 
   public setServer(serverInstance: Server): void {
     this.associatedServer = serverInstance;
@@ -198,6 +206,16 @@ export class NativeMessagingHost {
     return new Promise((resolve, reject) => {
       const requestId = uuidv4(); // Generate unique request ID
 
+      const encoded = this.encodeMessage({
+        type: messageType,
+        payload: messagePayload,
+        requestId,
+      });
+      if (encoded instanceof Error) {
+        reject(encoded);
+        return;
+      }
+
       const timeoutId = setTimeout(() => {
         this.pendingRequests.delete(requestId); // Remove from Map after timeout
         reject(new Error(`Request timed out after ${timeoutMs}ms`));
@@ -207,11 +225,7 @@ export class NativeMessagingHost {
       this.pendingRequests.set(requestId, { resolve, reject, timeoutId });
 
       // Send message with requestId to Chrome
-      this.sendMessage({
-        type: messageType, // Define a request type, e.g. 'request_data'
-        payload: messagePayload,
-        requestId: requestId, // <--- Key: include request ID
-      });
+      this.writeFrame(encoded);
     });
   }
 
@@ -274,24 +288,50 @@ export class NativeMessagingHost {
    * Send message to Chrome extension
    */
   public sendMessage(message: any): void {
+    const encoded = this.encodeMessage(message);
+    if (!(encoded instanceof Error)) {
+      this.writeFrame(encoded);
+      return;
+    }
+    // Could not send as-is (oversized / unserializable). Tell the other side
+    // instead of silently dropping it, so a waiting request fails fast.
+    const fallback = this.encodeMessage(
+      message && message.responseToRequestId
+        ? {
+            type: message.type,
+            responseToRequestId: message.responseToRequestId,
+            error: encoded.message,
+          }
+        : {
+            type: NativeMessageType.ERROR_FROM_NATIVE_HOST,
+            payload: { message: encoded.message },
+          },
+    );
+    if (!(fallback instanceof Error)) {
+      this.writeFrame(fallback);
+    }
+  }
+
+  /** Serialize a message into a length-prefixed frame, or return an Error if it can't be sent. */
+  private encodeMessage(message: any): Buffer | Error {
     try {
-      const messageString = JSON.stringify(message);
-      const messageBuffer = Buffer.from(messageString);
+      const messageBuffer = Buffer.from(JSON.stringify(message));
+      if (messageBuffer.length > MAX_OUTGOING_MESSAGE_BYTES) {
+        return new Error(
+          `Message too large for native messaging (${messageBuffer.length} bytes > ${MAX_OUTGOING_MESSAGE_BYTES})`,
+        );
+      }
       const headerBuffer = Buffer.alloc(4);
       headerBuffer.writeUInt32LE(messageBuffer.length, 0);
-      // Ensure atomic write
-      stdout.write(Buffer.concat([headerBuffer, messageBuffer]), (err) => {
-        if (err) {
-          // Consider how to handle write failure, may affect request completion
-        } else {
-          // Message sent successfully, no action needed
-        }
-      });
+      return Buffer.concat([headerBuffer, messageBuffer]);
     } catch (error: any) {
-      // Catch JSON.stringify or Buffer operation errors
-      // If preparation stage fails, associated request may never be sent
-      // Need to consider whether to reject corresponding Promise (if called within sendRequestToExtensionAndWait)
+      return new Error(`Failed to serialize native message: ${error?.message || String(error)}`);
     }
+  }
+
+  private writeFrame(frame: Buffer): void {
+    // Single write keeps the frame atomic
+    stdout.write(frame);
   }
 
   /**
@@ -308,6 +348,14 @@ export class NativeMessagingHost {
    * Clean up resources
    */
   private cleanup(): void {
+    // stdin 'end' and 'error' can both fire
+    if (this.cleaningUp) return;
+    this.cleaningUp = true;
+
+    // Chrome is gone: never outlive it, even if a graceful stop hangs. A zombie
+    // bridge keeps the port bound and makes the next START fail with EADDRINUSE.
+    setTimeout(() => process.exit(0), 3000).unref();
+
     // Reject all pending requests
     this.pendingRequests.forEach((pending) => {
       clearTimeout(pending.timeoutId);

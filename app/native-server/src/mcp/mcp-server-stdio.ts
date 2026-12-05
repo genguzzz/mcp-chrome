@@ -17,6 +17,8 @@ import * as path from 'path';
 
 let stdioMcpServer: Server | null = null;
 let mcpClient: Client | null = null;
+let mcpClientTransport: StreamableHTTPClientTransport | null = null;
+let connectingClient: Promise<Client> | null = null;
 
 // Read configuration from stdio-config.json
 const loadConfig = () => {
@@ -52,25 +54,54 @@ export const getStdioMcpServer = () => {
   return stdioMcpServer;
 };
 
-export const ensureMcpClient = async () => {
-  try {
-    if (mcpClient) {
-      const pingResult = await mcpClient.ping();
-      if (pingResult) {
-        return mcpClient;
-      }
-    }
+const dropMcpClient = () => {
+  const stale = mcpClient;
+  mcpClient = null;
+  mcpClientTransport = null;
+  stale?.close().catch(() => {});
+};
 
-    const config = loadConfig();
-    mcpClient = new Client({ name: 'Mcp Chrome Proxy', version: '1.0.0' }, { capabilities: {} });
-    const transport = new StreamableHTTPClientTransport(new URL(config.url), {});
-    await mcpClient.connect(transport);
-    return mcpClient;
-  } catch (error) {
-    mcpClient?.close();
-    mcpClient = null;
-    console.error('Failed to connect to MCP server:', error);
+/**
+ * Return a live client to the HTTP bridge, reconnecting if the cached one is dead.
+ *
+ * Previously a failed ping (bridge restarted with Chrome, session evicted, ...)
+ * was caught by the outer catch, so that call failed and only the *next* call
+ * reconnected (upstream #312). Now a failed ping rebuilds the client in the same
+ * call, and concurrent callers share one reconnect.
+ */
+export const ensureMcpClient = async (): Promise<Client> => {
+  if (mcpClient) {
+    try {
+      await mcpClient.ping();
+      return mcpClient;
+    } catch {
+      dropMcpClient();
+    }
   }
+
+  if (!connectingClient) {
+    connectingClient = (async () => {
+      const config = loadConfig();
+      const client = new Client(
+        { name: 'Mcp Chrome Proxy', version: '1.0.0' },
+        { capabilities: {} },
+      );
+      const transport = new StreamableHTTPClientTransport(new URL(config.url), {});
+      try {
+        await client.connect(transport);
+      } catch (error) {
+        client.close().catch(() => {});
+        console.error('Failed to connect to MCP server:', error);
+        throw error;
+      }
+      mcpClient = client;
+      mcpClientTransport = transport;
+      return client;
+    })().finally(() => {
+      connectingClient = null;
+    });
+  }
+  return connectingClient;
 };
 
 export const setupTools = (server: Server) => {
@@ -92,9 +123,6 @@ export const setupTools = (server: Server) => {
 const handleToolCall = async (name: string, args: any): Promise<CallToolResult> => {
   try {
     const client = await ensureMcpClient();
-    if (!client) {
-      throw new Error('Failed to connect to MCP server');
-    }
     // Use a sane default of 2 minutes; the previous value mistakenly used 2*6*1000 (12s)
     const DEFAULT_CALL_TIMEOUT_MS = 2 * 60 * 1000;
     const result = await client.callTool({ name, arguments: args }, undefined, {
@@ -114,9 +142,31 @@ const handleToolCall = async (name: string, args: any): Promise<CallToolResult> 
   }
 };
 
+/**
+ * Release the bridge session and exit once the parent MCP client goes away.
+ * The SDK stdio transport doesn't watch for stdin EOF, so without this the
+ * process lingered forever (upstream #304 / #300) and its HTTP session was
+ * never DELETEd on the bridge (upstream #302).
+ */
+let shuttingDown = false;
+const shutdown = async () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  setTimeout(() => process.exit(0), 3000).unref();
+  try {
+    await mcpClientTransport?.terminateSession();
+  } catch {
+    // best effort; the bridge also evicts idle sessions
+  }
+  await mcpClient?.close().catch(() => {});
+  process.exit(0);
+};
+
 async function main() {
   const transport = new StdioServerTransport();
   await getStdioMcpServer().connect(transport);
+  process.stdin.on('end', shutdown);
+  process.stdin.on('close', shutdown);
 }
 
 main().catch((error) => {

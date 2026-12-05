@@ -15,6 +15,15 @@ export const TIMEOUTS = {
   DEFAULT_REQUEST_TIMEOUT: 15000,
   EXTENSION_REQUEST_TIMEOUT: 20000,
   PROCESS_DATA_TIMEOUT: 20000,
+  /** /ping probes the extension with this timeout to detect a stale bridge */
+  PING_EXTENSION_TIMEOUT: 1500,
+  /**
+   * Streamable HTTP sessions with no open request/stream for this long are closed.
+   * Clients that exit without sending DELETE (most SDK clients) would otherwise
+   * leak a transport + Server instance per connection for the life of the bridge.
+   */
+  MCP_SESSION_IDLE_TIMEOUT: 30 * 60 * 1000,
+  MCP_SESSION_SWEEP_INTERVAL: 60 * 1000,
 } as const;
 
 // Server configuration
@@ -25,6 +34,12 @@ export const SERVER_CONFIG = {
    * Use RegExp patterns for extension origins, string for exact match.
    */
   CORS_ORIGIN: [/^chrome-extension:\/\//, /^moz-extension:\/\//, 'http://127.0.0.1'] as const,
+  /**
+   * Host header allowlist (hostname only, any port). Rejecting other hosts blocks
+   * DNS-rebinding pages, which are same-origin from the browser's view and so never
+   * hit CORS.
+   */
+  ALLOWED_HOSTNAMES: ['127.0.0.1', 'localhost', '[::1]'] as const,
   LOGGER_ENABLED: false,
 } as const;
 
@@ -34,8 +49,10 @@ export const HTTP_STATUS = {
   CREATED: 201,
   NO_CONTENT: 204,
   BAD_REQUEST: 400,
+  FORBIDDEN: 403,
   NOT_FOUND: 404,
   INTERNAL_SERVER_ERROR: 500,
+  SERVICE_UNAVAILABLE: 503,
   GATEWAY_TIMEOUT: 504,
 } as const;
 
@@ -50,6 +67,8 @@ export const ERROR_MESSAGES = {
   MCP_SESSION_DELETION_ERROR: 'Internal server error during MCP session deletion.',
   MCP_REQUEST_PROCESSING_ERROR: 'Internal server error during MCP request processing.',
   INVALID_SSE_SESSION: 'Invalid or missing MCP session ID for SSE.',
+  SESSION_NOT_FOUND: 'Session not found',
+  FORBIDDEN_ORIGIN: 'Forbidden: origin or host not allowed.',
 } as const;
 
 // ============================================================
