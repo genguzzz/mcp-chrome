@@ -99,7 +99,13 @@ case "$MODE" in
     rm -rf dist-release && mkdir -p dist-release
     VER=$(node -p "require('./app/native-server/package.json').version")
     (cd "$(ext_out)" && zip -qr "$ROOT/dist-release/chrome-mcp-extension-$VER.zip" .)
-    "${PNPM[@]}" --filter mcp-chrome-bridge pack --pack-destination "$ROOT/dist-release" >/dev/null
+    # Self-contained bridge (includes the fork's chrome-mcp-shared and native deps for this platform)
+    STAGE="$ROOT/dist-release/mcp-chrome-bridge"
+    "${PNPM[@]}" --filter mcp-chrome-bridge deploy --prod "$STAGE" >/dev/null
+    rm -rf "$STAGE/dist" && cp -R app/native-server/dist "$STAGE/dist" && rm -f "$STAGE/dist/node_path.txt"
+    PLAT="$(node -p 'process.platform + "-" + process.arch')"
+    tar -C "$ROOT/dist-release" -czf "$ROOT/dist-release/mcp-chrome-bridge-$VER-$PLAT.tar.gz" mcp-chrome-bridge
+    rm -rf "$STAGE"
     ls -la dist-release ;;
   all|*) build_native; build_ext; install_native; install_ext ;;
 esac
