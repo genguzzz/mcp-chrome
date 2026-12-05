@@ -1,5 +1,7 @@
 # Chrome MCP Server 🚀
 
+> **Maintained fork** — see [FORK.md](FORK.md) for what changed vs upstream and how to install locally.
+
 [![Stars](https://img.shields.io/github/stars/hangwin/mcp-chrome)](https://img.shields.io/github/stars/hangwin/mcp-chrome)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8+-blue.svg)](https://www.typescriptlang.org/)
