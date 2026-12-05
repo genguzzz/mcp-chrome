@@ -14,6 +14,25 @@ export interface ToolCallParam {
   args: any;
 }
 
+const NUMERIC_ID_KEYS = ['tabId', 'windowId', 'frameId'];
+
+/**
+ * MCP clients (notably CLI wrappers like mcporter) frequently send ids as strings
+ * ("123"). chrome.* APIs reject those, so coerce well-known numeric id fields.
+ */
+function normalizeArgs(args: any): any {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+  let out = args;
+  for (const key of NUMERIC_ID_KEYS) {
+    const v = args[key];
+    if (typeof v === 'string' && /^\s*\d+\s*$/.test(v)) {
+      if (out === args) out = { ...args };
+      out[key] = Number(v);
+    }
+  }
+  return out;
+}
+
 /**
  * Handle tool execution
  */
@@ -24,7 +43,7 @@ export const handleCallTool = async (param: ToolCallParam) => {
   }
 
   try {
-    return await tool.execute(param.args);
+    return await tool.execute(normalizeArgs(param.args));
   } catch (error) {
     console.error(`Tool execution failed for ${param.name}:`, error);
     return createErrorResponse(

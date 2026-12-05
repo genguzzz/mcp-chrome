@@ -42,14 +42,30 @@ class CDPSessionManager {
         });
         return;
       }
-      // Another client (DevTools/other extension) is attached
-      throw new Error(
-        `Debugger is already attached to tab ${tabId} by another client (e.g., DevTools/extension)`,
-      );
+      // Another client (DevTools / another extension) is attached. Chrome supports multiple
+      // debugger clients per target, so try to attach anyway instead of failing up-front
+      // (previously this blocked dialog handling / network capture whenever DevTools was open).
     }
 
     // Attach freshly
-    await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);
+    try {
+      await chrome.debugger.attach({ tabId }, DEBUGGER_PROTOCOL_VERSION);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/already attached/i.test(msg)) {
+        // Race: we attached through another path (e.g. a previous session that wasn't tracked)
+        const again = await chrome.debugger.getTargets();
+        if (
+          again.some((t) => t.tabId === tabId && t.attached && t.extensionId === chrome.runtime.id)
+        ) {
+          this.setState(tabId, { refCount: 1, owners: new Set([owner]), attachedByUs: true });
+          return;
+        }
+      }
+      throw new Error(
+        `Failed to attach debugger to tab ${tabId}${existing ? ' (another debugger client such as DevTools or another extension is attached)' : ''}: ${msg}`,
+      );
+    }
     this.setState(tabId, { refCount: 1, owners: new Set([owner]), attachedByUs: true });
   }
 

@@ -10,6 +10,39 @@ const LOG_PREFIX = '[NativeHost]';
 let nativePort: chrome.runtime.Port | null = null;
 export const HOST_NAME = NATIVE_HOST.NAME;
 
+// File operations sent straight from the background to the native host. (Tools also run in
+// the background, and chrome.runtime.sendMessage never delivers to the sender's own context,
+// so the old "forward_to_native" round-trip could not work from there.)
+const pendingFileOps = new Map<
+  string,
+  { resolve: (v: any) => void; timer: ReturnType<typeof setTimeout> }
+>();
+
+export function sendNativeFileOperation(
+  payload: Record<string, unknown>,
+  timeoutMs = 30_000,
+): Promise<{ success: boolean; error?: string; [k: string]: any }> {
+  return new Promise((resolve) => {
+    if (!nativePort) {
+      resolve({ success: false, error: 'Native host is not connected' });
+      return;
+    }
+    const requestId = `fileop-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const timer = setTimeout(() => {
+      pendingFileOps.delete(requestId);
+      resolve({ success: false, error: `Native file operation timed out after ${timeoutMs}ms` });
+    }, timeoutMs);
+    pendingFileOps.set(requestId, { resolve, timer });
+    try {
+      nativePort.postMessage({ type: 'file_operation', requestId, payload });
+    } catch (e) {
+      clearTimeout(timer);
+      pendingFileOps.delete(requestId);
+      resolve({ success: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+}
+
 // ==================== Reconnect Configuration ====================
 
 const RECONNECT_BASE_DELAY_MS = 500;
@@ -354,8 +387,16 @@ export function connectNativeHost(port: number = NATIVE_HOST.DEFAULT_PORT): bool
             status: 'success',
             message: SUCCESS_MESSAGES.TOOL_EXECUTED,
             data: requestPayload,
+            extensionVersion: chrome.runtime.getManifest().version,
           },
         });
+
+        // Self-update hook: lets the local installer reload an unpacked build without
+        // anyone clicking "reload" on the extensions page. Only reachable through the
+        // native host, whose HTTP side accepts loopback, non-browser requests only.
+        if (requestPayload?.action === 'reload_extension') {
+          setTimeout(() => chrome.runtime.reload(), 300);
+        }
       } else if (message.type === NativeMessageType.CALL_TOOL && message.requestId) {
         const requestId = message.requestId;
         try {
@@ -430,7 +471,15 @@ export function connectNativeHost(port: number = NATIVE_HOST.DEFAULT_PORT): bool
       } else if (message.type === NativeMessageType.ERROR_FROM_NATIVE_HOST) {
         console.error('Error from native host:', message.payload?.message || 'Unknown error');
       } else if (message.type === 'file_operation_response') {
-        // Forward file operation response back to the requesting tool
+        const pending = pendingFileOps.get(message.responseToRequestId);
+        if (pending) {
+          pendingFileOps.delete(message.responseToRequestId);
+          clearTimeout(pending.timer);
+          if (message.error) pending.resolve({ success: false, error: message.error });
+          else pending.resolve(message.payload ?? { success: false, error: 'empty response' });
+          return;
+        }
+        // Legacy: forward to listeners in other extension contexts
         chrome.runtime.sendMessage(message).catch(() => {
           // Ignore if no listeners
         });

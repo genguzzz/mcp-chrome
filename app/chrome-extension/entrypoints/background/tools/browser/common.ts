@@ -151,11 +151,28 @@ class NavigateTool extends BaseBrowserToolExecutor {
         try {
           if (!input.includes('*')) {
             const u = new URL(input);
+
+            // file:// URLs have no host, so wildcard variants are meaningless.
+            // Use the exact URL so chrome.tabs.query can match the specific local file.
+            if (u.protocol === 'file:') {
+              patterns.add(input);
+              return Array.from(patterns);
+            }
+
             // Use host-level wildcard to include all paths; we'll do precise selection later
             const pathWildcard = '/*';
 
             const hostNoWww = u.host.replace(/^www\./, '');
-            const hostWithWww = hostNoWww.startsWith('www.') ? hostNoWww : `www.${hostNoWww}`;
+            // Never add a www. variant for IP addresses (v4/v6), localhost or single-label
+            // hosts: "www.192.168.0.1" is an invalid match pattern and made the whole
+            // tabs.query() throw (upstream #362/#270).
+            const bareHostname = u.hostname.replace(/^\[|\]$/g, '');
+            const isIpOrLocal =
+              /^\d{1,3}(\.\d{1,3}){3}$/.test(bareHostname) ||
+              bareHostname.includes(':') ||
+              !bareHostname.includes('.');
+            const hostWithWww =
+              isIpOrLocal || hostNoWww.startsWith('www.') ? hostNoWww : `www.${hostNoWww}`;
 
             // Keep original host
             patterns.add(`${u.protocol}//${u.host}${pathWildcard}`);
@@ -180,7 +197,26 @@ class NavigateTool extends BaseBrowserToolExecutor {
       };
 
       const urlPatterns = buildUrlPatterns(url);
-      const candidateTabs = await chrome.tabs.query({ url: urlPatterns });
+      let candidateTabs: chrome.tabs.Tab[] = [];
+      try {
+        candidateTabs = await chrome.tabs.query({ url: urlPatterns });
+      } catch (patternError) {
+        // One invalid pattern makes the whole query fail; retry pattern-by-pattern.
+        console.warn('tabs.query with URL patterns failed, retrying individually:', patternError);
+        const seen = new Set<number>();
+        for (const p of urlPatterns) {
+          try {
+            for (const t of await chrome.tabs.query({ url: p })) {
+              if (t.id !== undefined && !seen.has(t.id)) {
+                seen.add(t.id);
+                candidateTabs.push(t);
+              }
+            }
+          } catch {
+            // ignore invalid pattern
+          }
+        }
+      }
       console.log(`Found ${candidateTabs.length} matching tabs with patterns:`, urlPatterns);
 
       // Prefer strict match when user specifies a concrete path/query.
@@ -449,11 +485,55 @@ interface CloseTabsToolParams {
 /**
  * Tool for closing browser tabs
  */
+/**
+ * Accept tab IDs as numbers, numeric strings, a single value, a comma separated string
+ * or a JSON array string. MCP clients (e.g. mcporter CLI) often pass ids as strings,
+ * which made chrome.tabs.get() fail and the tool reported "None of the provided tab IDs exist".
+ */
+export function normalizeTabIds(raw: unknown): number[] | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  let list: unknown[];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        list = Array.isArray(parsed) ? parsed : [parsed];
+      } catch {
+        list = trimmed.replace(/[[\]]/g, '').split(/[\s,]+/);
+      }
+    } else {
+      list = trimmed.split(/[\s,]+/);
+    }
+  } else {
+    list = [raw];
+  }
+  const ids = list
+    .map((v) => (typeof v === 'number' ? v : Number(String(v).trim())))
+    .filter((n) => Number.isInteger(n) && n >= 0);
+  return ids;
+}
+
 class CloseTabsTool extends BaseBrowserToolExecutor {
   name = TOOL_NAMES.BROWSER.CLOSE_TABS;
 
   async execute(args: CloseTabsToolParams): Promise<ToolResult> {
-    const { tabIds, url } = args;
+    const { url } = args;
+    const rawTabIds = (args as any)?.tabIds;
+    const tabIds = normalizeTabIds(rawTabIds);
+    const rawNonEmpty =
+      rawTabIds !== undefined &&
+      rawTabIds !== null &&
+      rawTabIds !== '' &&
+      !(Array.isArray(rawTabIds) && rawTabIds.length === 0);
+    if (rawNonEmpty && (!tabIds || tabIds.length === 0)) {
+      // Never fall through to "close the active tab" when the caller passed unusable ids
+      if (!url) {
+        return createErrorResponse(`Invalid tabIds: ${JSON.stringify(rawTabIds)}`);
+      }
+    }
     let urlPattern = url;
     console.log(`Attempting to close tabs with options:`, args);
 
@@ -469,9 +549,14 @@ class CloseTabsTool extends BaseBrowserToolExecutor {
             // Use URL to normalize; fallback to simple suffixing when parsing fails.
             try {
               const u = new URL(urlPattern);
-              const basePath = u.pathname || '/';
-              const pathWithWildcard = basePath.endsWith('/') ? `${basePath}*` : `${basePath}/*`;
-              urlPattern = `${u.protocol}//${u.host}${pathWithWildcard}`;
+
+              // file:// URLs have no host, so host + path-wildcard patterns are meaningless.
+              // Keep the exact URL so chrome.tabs.query matches the specific local file.
+              if (u.protocol !== 'file:') {
+                const basePath = u.pathname || '/';
+                const pathWithWildcard = basePath.endsWith('/') ? `${basePath}*` : `${basePath}/*`;
+                urlPattern = `${u.protocol}//${u.host}${pathWithWildcard}`;
+              }
             } catch {
               // Not a fully-qualified URL; ensure it ends with wildcard
               urlPattern = urlPattern.endsWith('/') ? `${urlPattern}*` : `${urlPattern}/*`;
@@ -486,7 +571,14 @@ class CloseTabsTool extends BaseBrowserToolExecutor {
               : `${urlPattern}/*`;
         }
 
-        const tabs = await chrome.tabs.query({ url: urlPattern });
+        let tabs: chrome.tabs.Tab[] = [];
+        try {
+          tabs = await chrome.tabs.query({ url: urlPattern });
+        } catch (patternError) {
+          // Invalid match pattern (e.g. host with port quirks): fall back to prefix match
+          const all = await chrome.tabs.query({});
+          tabs = all.filter((t) => typeof t.url === 'string' && t.url.startsWith(url!));
+        }
 
         if (!tabs || tabs.length === 0) {
           console.log(`No tabs found with URL pattern: ${urlPattern}`);

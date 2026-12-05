@@ -5,6 +5,27 @@ import { TIMEOUTS, ERROR_MESSAGES } from '@/common/constants';
 const PING_TIMEOUT_MS = 300;
 
 /**
+ * Ping action answered by each inject script. Pinging per *script* (instead of per tool)
+ * matters when a tool injects several helpers: e.g. chrome_read_page uses both
+ * accessibility-tree-helper.js and interactive-elements-helper.js; with a per-tool ping
+ * the first helper answered for both and the second was never injected (upstream #406).
+ */
+const SCRIPT_PING_ACTIONS: Record<string, string> = {
+  'inject-scripts/accessibility-tree-helper.js': 'chrome_read_page_ping',
+  'inject-scripts/interactive-elements-helper.js': 'chrome_get_interactive_elements_ping',
+  'inject-scripts/click-helper.js': 'chrome_click_element_ping',
+  'inject-scripts/fill-helper.js': 'chrome_fill_or_select_ping',
+  'inject-scripts/network-helper.js': 'chrome_network_request_ping',
+  'inject-scripts/keyboard-helper.js': 'chrome_keyboard_ping',
+  'inject-scripts/screenshot-helper.js': 'chrome_screenshot_ping',
+  'inject-scripts/web-fetcher-helper.js': 'chrome_web_fetcher_ping',
+  'inject-scripts/element-picker.js': 'chrome_request_element_selection_ping',
+  'inject-scripts/wait-helper.js': 'wait_helper_ping',
+  'inject-scripts/dom-observer.js': 'dom_observer_ping',
+  'inject-scripts/element-marker.js': 'element_marker_ping',
+};
+
+/**
  * Base class for browser tool executors
  */
 export abstract class BaseBrowserToolExecutor implements ToolExecutor {
@@ -24,37 +45,43 @@ export abstract class BaseBrowserToolExecutor implements ToolExecutor {
   ): Promise<void> {
     console.log(`Injecting ${files.join(', ')} into tab ${tabId}`);
 
-    // check if script is already injected
-    try {
-      const pingFrameId = frameIds?.[0];
-      const response = await Promise.race([
-        typeof pingFrameId === 'number'
-          ? chrome.tabs.sendMessage(
-              tabId,
-              { action: `${this.name}_ping` },
-              { frameId: pingFrameId },
-            )
-          : chrome.tabs.sendMessage(tabId, { action: `${this.name}_ping` }),
-        new Promise((_, reject) =>
-          setTimeout(
-            () => reject(new Error(`${this.name} Ping action to tab ${tabId} timed out`)),
-            PING_TIMEOUT_MS,
+    // Check which scripts are already injected (per-script ping when known)
+    const pingFrameId = frameIds?.[0];
+    const ping = async (action: string): Promise<boolean> => {
+      try {
+        const response: any = await Promise.race([
+          typeof pingFrameId === 'number'
+            ? chrome.tabs.sendMessage(tabId, { action }, { frameId: pingFrameId })
+            : chrome.tabs.sendMessage(tabId, { action }),
+          new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error(`${action} to tab ${tabId} timed out`)),
+              PING_TIMEOUT_MS,
+            ),
           ),
-        ),
-      ]);
-
-      if (response && response.status === 'pong') {
-        console.log(
-          `pong received for action '${this.name}' in tab ${tabId}. Assuming script is active.`,
+        ]);
+        return !!response && response.status === 'pong';
+      } catch (error) {
+        console.debug(
+          `ping ${action} failed: ${error instanceof Error ? error.message : String(error)}`,
         );
-        return;
-      } else {
-        console.warn(`Unexpected ping response in tab ${tabId}:`, response);
+        return false;
       }
-    } catch (error) {
-      console.error(
-        `ping content script failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+
+    const allKnown = files.every((f) => !!SCRIPT_PING_ACTIONS[f]);
+    if (allKnown) {
+      const alive = await Promise.all(files.map((f) => ping(SCRIPT_PING_ACTIONS[f])));
+      files = files.filter((_, i) => !alive[i]);
+      if (files.length === 0) {
+        console.log(`All helper scripts already active in tab ${tabId}.`);
+        return;
+      }
+    } else if (await ping(`${this.name}_ping`)) {
+      console.log(
+        `pong received for action '${this.name}' in tab ${tabId}. Assuming script is active.`,
       );
+      return;
     }
 
     try {

@@ -211,20 +211,34 @@ if (window.__NETWORK_CAPTURE_HELPER_INITIALIZED__) {
       const contentType = response.headers.get('content-type') || '';
 
       try {
-        if (contentType.includes('application/json')) {
-          responseData.body = await response.json();
-        } else if (
-          contentType.includes('text/') ||
-          contentType.includes('application/xml') ||
-          contentType.includes('application/javascript')
-        ) {
-          responseData.body = await response.text();
+        const isTextual =
+          /json|text\/|xml|javascript|ecmascript|x-www-form-urlencoded|graphql/i.test(contentType);
+        if (isTextual || !contentType) {
+          const text = await response.text();
+          responseData.body = text;
+          if (/json/i.test(contentType)) {
+            try {
+              responseData.body = JSON.parse(text);
+            } catch (_) {
+              // invalid JSON: keep raw text
+            }
+          }
         } else {
-          // For binary data, just indicate it was received but not parsed
-          responseData.body = '[Binary data not displayed]';
+          // Binary: return base64 (capped at 2MB)
+          const buf = new Uint8Array(await response.arrayBuffer());
+          const max = 2 * 1024 * 1024;
+          const bytes = buf.length > max ? buf.subarray(0, max) : buf;
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 0x8000)));
+          }
+          responseData.body = btoa(bin);
+          responseData.bodyEncoding = 'base64';
+          responseData.bodySize = buf.length;
+          if (buf.length > max) responseData.bodyTruncated = true;
         }
       } catch (error) {
-        responseData.body = `[Error parsing response body: ${error.message}]`;
+        responseData.body = `[Error reading response body: ${error.message}]`;
       }
 
       return {

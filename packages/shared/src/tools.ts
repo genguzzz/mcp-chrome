@@ -495,7 +495,8 @@ export const TOOL_SCHEMAS: Tool[] = [
         tabIds: {
           type: 'array',
           items: { type: 'number' },
-          description: 'Array of tab IDs to close. If not provided, will close the active tab.',
+          description:
+            'Array of tab IDs to close (numeric strings like "123" are accepted too). If neither tabIds nor url is provided, closes the active tab.',
         },
         url: {
           type: 'string',
@@ -563,21 +564,23 @@ export const TOOL_SCHEMAS: Tool[] = [
   },
   {
     name: TOOL_NAMES.BROWSER.NETWORK_REQUEST,
-    description: 'Send a network request from the browser with cookies and other browser context',
+    description:
+      'Send an HTTP request with the browser\'s cookies/session. mode="page" runs fetch() inside the tab (same origin, CORS applies); mode="background" runs it from the extension (no CORS, browser cookies attached); mode="auto" (default) tries page then falls back to background. Can replay a request captured by chrome_network_capture via replayRequestId (captured url/method/headers/body are used as defaults; explicit params override). Browser-controlled headers (Cookie, Origin, Referer, User-Agent, sec-*) cannot be overridden.',
     inputSchema: {
       type: 'object',
       properties: {
         url: {
           type: 'string',
-          description: 'URL to send the request to',
+          description: 'URL to send the request to (optional when replayRequestId is given)',
         },
         method: {
           type: 'string',
-          description: 'HTTP method to use (default: GET)',
+          description: 'HTTP method to use (default: GET, or the captured method when replaying)',
         },
         headers: {
           type: 'object',
-          description: 'Headers to include in the request',
+          description:
+            'Headers to include in the request (merged over captured headers when replaying)',
         },
         body: {
           type: 'string',
@@ -587,48 +590,169 @@ export const TOOL_SCHEMAS: Tool[] = [
           type: 'number',
           description: 'Timeout in milliseconds (default: 30000)',
         },
+        tabId: {
+          type: 'number',
+          description: 'Tab whose page context is used in page mode (default: active tab)',
+        },
+        mode: {
+          type: 'string',
+          enum: ['auto', 'page', 'background'],
+          description:
+            'auto (default): page, falling back to background on CORS/CSP/injection failure. page: in-page fetch. background: extension fetch (bypasses CORS).',
+        },
+        replayRequestId: {
+          type: 'string',
+          description:
+            'requestId from chrome_network_capture (action="list"/"get") to re-issue that request',
+        },
+        captureId: {
+          type: 'string',
+          description: 'Capture to look replayRequestId up in (default: active or most recent)',
+        },
+        dryRun: {
+          type: 'boolean',
+          description: 'Do not send; return the equivalent curl command',
+        },
+        maxResponseBodySize: {
+          type: 'number',
+          description: 'Max response bytes returned in background mode (default 2MB)',
+        },
         formData: {
           type: 'object',
           description:
             'Multipart/form-data descriptor. If provided, overrides body and builds FormData with optional file attachments. Shape: { fields?: Record<string,string|number|boolean>, files?: Array<{ name: string, fileUrl?: string, filePath?: string, base64Data?: string, filename?: string, contentType?: string }> }. Also supports a compact array form: [ [name, fileSpec, filename?], ... ] where fileSpec may be url:, file:, or base64:.',
         },
       },
-      required: ['url'],
+      required: [],
     },
   },
   {
     name: TOOL_NAMES.BROWSER.NETWORK_CAPTURE,
     description:
-      'Unified network capture tool. Use action="start" to begin capturing, action="stop" to end and retrieve results. Set needResponseBody=true to capture response bodies (uses Debugger API, may conflict with DevTools). Default mode uses webRequest API (lightweight, no debugger conflict, but no response body).',
+      'Capture and analyze network traffic of a tab. Actions: "start" begin capturing; "list" compact filterable listing (works while capturing; poll incrementally with sinceSeq); "get" full details of requestId(s) incl. headers, bodies, timing, redirects, WebSocket frames, SSE messages and a curl command; "stop" stop and return results (summary=true for compact output); "export" save as HAR 1.2 (Downloads folder) or inline; "status"; "clear". Results are kept after stop/auto-stop (query by captureId). Default backend is webRequest (headers incl. cookies, request bodies, no response bodies). needResponseBody=true uses the Debugger API: response bodies (text or base64), raw headers, WebSocket frames, SSE, OOPIF/worker requests (may conflict with an open DevTools on the same tab).',
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['start', 'stop'],
-          description: 'Action to perform: "start" begins capture, "stop" ends and returns results',
+          enum: ['start', 'stop', 'list', 'get', 'export', 'status', 'clear'],
+          description: 'Action to perform',
         },
         needResponseBody: {
           type: 'boolean',
           description:
-            'When true, captures response body using Debugger API (default: false). Only use when you need to inspect response content.',
+            'start: use the Debugger backend to capture response bodies, WebSocket frames and SSE (default: false)',
         },
         url: {
           type: 'string',
           description:
-            'URL to capture network requests from. For action="start". If not provided, uses the current active tab.',
+            'start: URL to capture. Reuses a matching tab, otherwise opens a new tab and captures from the very first request.',
+        },
+        tabId: {
+          type: 'number',
+          description: 'start: tab to capture (default: active tab). list/export: only this tab.',
+        },
+        reload: {
+          type: 'boolean',
+          description: 'start: reload the tab after capture starts to record the full page load',
         },
         maxCaptureTime: {
           type: 'number',
-          description: 'Maximum capture time in milliseconds (default: 180000)',
+          description: 'start: auto-stop after this many ms (default: 180000; 0 = no limit)',
         },
         inactivityTimeout: {
           type: 'number',
-          description: 'Stop after inactivity in milliseconds (default: 60000). Set 0 to disable.',
+          description:
+            'start: auto-stop after this many ms without traffic (default: 60000; 0 = disabled)',
         },
         includeStatic: {
           type: 'boolean',
-          description: 'Include static resources like images/scripts/styles (default: false)',
+          description:
+            'start: include static resources (images/scripts/styles/fonts) (default: false)',
+        },
+        includeTracking: {
+          type: 'boolean',
+          description: 'start: keep requests to known ad/analytics domains (default: false)',
+        },
+        maxRequests: {
+          type: 'number',
+          description:
+            'start: max stored requests; the oldest are evicted beyond this (default: 1000, max 10000)',
+        },
+        maxBodySize: {
+          type: 'number',
+          description:
+            'start: max stored bytes per request/response body or WebSocket frame (default: 1048576)',
+        },
+        urlFilter: {
+          type: 'string',
+          description:
+            'start: only capture matching URLs. list/export: only return matching. Case-insensitive substring, or /regex/flags.',
+        },
+        resourceTypes: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'start/list/export: resource types, e.g. ["xhr","fetch","document","websocket","eventsource","script"]. Explicitly listing a static type captures it even without includeStatic.',
+        },
+        methods: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'start/list/export: HTTP methods, e.g. ["POST","PUT"]',
+        },
+        statusFilter: {
+          type: 'string',
+          description:
+            'list/export: status filter, e.g. "200", "4xx,5xx", ">=400", "error", "pending"',
+        },
+        search: {
+          type: 'string',
+          description:
+            'list/export: substring or /regex/ searched in URL, headers, request/response bodies, WS/SSE payloads',
+        },
+        sinceSeq: {
+          type: 'number',
+          description:
+            'list/export: only requests with seq > sinceSeq (pass lastSeq from the previous list call for incremental polling)',
+        },
+        offset: { type: 'number', description: 'list: pagination offset (default 0)' },
+        limit: { type: 'number', description: 'list: page size (default 100, max 1000)' },
+        requestId: {
+          type: 'string',
+          description: 'get: requestId from list (comma separated for several)',
+        },
+        requestIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'get: several requestIds (max 50)',
+        },
+        includeBodies: {
+          type: 'boolean',
+          description: 'get: include request/response bodies (default: true)',
+        },
+        maxBodyChars: {
+          type: 'number',
+          description:
+            'get: truncate returned bodies to this many chars (default: 100000). stop: truncation of returned bodies (default: 20000; full bodies stay available via get/export).',
+        },
+        summary: {
+          type: 'boolean',
+          description:
+            'stop: return compact per-request summaries instead of full records (recommended; then use get)',
+        },
+        filename: {
+          type: 'string',
+          description:
+            'export: file name/path relative to the browser Downloads directory (default network_capture_<id>_<time>.har)',
+        },
+        inline: {
+          type: 'boolean',
+          description: 'export: return the HAR JSON in the response instead of saving a file',
+        },
+        captureId: {
+          type: 'string',
+          description:
+            'list/get/export/clear/stop: which capture to read (default: the active capture, else the most recent one)',
         },
       },
       required: ['action'],
@@ -1190,6 +1314,10 @@ export const TOOL_SCHEMAS: Tool[] = [
         promptText: {
           type: 'string',
           description: 'Optional prompt text when accepting a prompt',
+        },
+        tabId: {
+          type: 'number',
+          description: 'Tab showing the dialog (default: active tab)',
         },
       },
       required: ['action'],

@@ -6,6 +6,7 @@ import { cdpSessionManager } from '@/utils/cdp-session-manager';
 interface HandleDialogParams {
   action: 'accept' | 'dismiss';
   promptText?: string;
+  tabId?: number;
 }
 
 /**
@@ -21,14 +22,18 @@ class HandleDialogTool extends BaseBrowserToolExecutor {
     }
 
     try {
-      const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!activeTab?.id) return createErrorResponse('No active tab found');
-      const tabId = activeTab.id!;
+      let tabId: number | undefined = typeof args?.tabId === 'number' ? args.tabId : undefined;
+      if (tabId === undefined) {
+        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!activeTab?.id) return createErrorResponse('No active tab found');
+        tabId = activeTab.id;
+      }
 
       // Use shared CDP session manager for safe attach/detach with refcount
-      await cdpSessionManager.withSession(tabId, 'dialog', async () => {
-        await cdpSessionManager.sendCommand(tabId, 'Page.enable');
-        await cdpSessionManager.sendCommand(tabId, 'Page.handleJavaScriptDialog', {
+      const targetTabId = tabId;
+      await cdpSessionManager.withSession(targetTabId, 'dialog', async () => {
+        await cdpSessionManager.sendCommand(targetTabId, 'Page.enable');
+        await cdpSessionManager.sendCommand(targetTabId, 'Page.handleJavaScriptDialog', {
           accept: action === 'accept',
           promptText: action === 'accept' ? promptText : undefined,
         });

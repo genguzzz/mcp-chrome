@@ -2792,7 +2792,9 @@ if (window.__WEB_FETCHER_HELPER_INITIALIZED__) {
 
     // Interactive elements feature has been removed
 
-    return true; // Async response
+    // Unhandled action: do not keep the message channel open, otherwise the sender
+    // (e.g. another tool's helper message) hangs forever waiting for a response.
+    return false;
   });
 
   /**

@@ -172,60 +172,14 @@ class FileUploadTool extends BaseBrowserToolExecutor {
     fileName: string;
   }): Promise<string | null> {
     const { fileUrl, base64Data, fileName } = options;
-
-    return new Promise((resolve) => {
-      const requestId = `file-upload-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-      const timeout = setTimeout(() => {
-        console.error('File preparation request timed out');
-        resolve(null);
-      }, 30000); // 30 second timeout
-
-      // Create listener for the response
-      const handleMessage = (message: any) => {
-        if (
-          message.type === 'file_operation_response' &&
-          message.responseToRequestId === requestId
-        ) {
-          clearTimeout(timeout);
-          chrome.runtime.onMessage.removeListener(handleMessage);
-
-          if (message.payload?.success && message.payload?.filePath) {
-            resolve(message.payload.filePath);
-          } else {
-            console.error(
-              'Native host failed to prepare file:',
-              message.error || message.payload?.error,
-            );
-            resolve(null);
-          }
-        }
-      };
-
-      // Add listener
-      chrome.runtime.onMessage.addListener(handleMessage);
-
-      // Send message to background script to forward to native host
-      chrome.runtime
-        .sendMessage({
-          type: 'forward_to_native',
-          message: {
-            type: 'file_operation',
-            requestId: requestId,
-            payload: {
-              action: 'prepareFile',
-              fileUrl,
-              base64Data,
-              fileName,
-            },
-          },
-        })
-        .catch((error) => {
-          console.error('Error sending message to background:', error);
-          clearTimeout(timeout);
-          chrome.runtime.onMessage.removeListener(handleMessage);
-          resolve(null);
-        });
-    });
+    const { sendNativeFileOperation } = await import('../../native-host');
+    const res = await sendNativeFileOperation(
+      { action: 'prepareFile', fileUrl, base64Data, fileName },
+      90000, // remote downloads may take up to 60s on the native side
+    );
+    if (res.success && res.filePath) return res.filePath as string;
+    console.error('Native host failed to prepare file:', res.error);
+    return null;
   }
 }
 
