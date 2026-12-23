@@ -2236,7 +2236,7 @@
         payload.timeoutMs = Number(STATE.box?.querySelector('#__em_nav_timeout')?.value) || 3000;
       }
 
-      const res = await chrome.runtime.sendMessage(payload);
+      const res = await (globalThis.browser || chrome).runtime.sendMessage(payload);
 
       const success = !!res?.tool?.ok;
       const newEntry = {
@@ -2424,7 +2424,7 @@
         selectorType = 'css';
       }
 
-      await chrome.runtime.sendMessage({
+      await (globalThis.browser || chrome).runtime.sendMessage({
         type: 'element_marker_save',
         marker: {
           url,

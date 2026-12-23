@@ -1,4 +1,5 @@
-import { TOOL_NAMES } from 'chrome-mcp-shared';
+import { IS_FIREFOX } from './browser-env';
+import { firefoxCdp } from './firefox-cdp';
 
 type OwnerTag = string;
 
@@ -26,6 +27,12 @@ class CDPSessionManager {
     if (state && state.attachedByUs) {
       state.refCount += 1;
       state.owners.add(owner);
+      return;
+    }
+
+    if (IS_FIREFOX) {
+      await firefoxCdp.attach(tabId);
+      this.setState(tabId, { refCount: 1, owners: new Set([owner]), attachedByUs: true });
       return;
     }
 
@@ -85,7 +92,8 @@ class CDPSessionManager {
     // We are the last owner
     try {
       if (state.attachedByUs) {
-        await chrome.debugger.detach({ tabId });
+        if (IS_FIREFOX) await firefoxCdp.detach(tabId);
+        else await chrome.debugger.detach({ tabId });
       }
     } catch (e) {
       // Best-effort detach; ignore
@@ -111,15 +119,27 @@ class CDPSessionManager {
    * If not attached by us, will attempt a one-shot attach around the call.
    */
   async sendCommand<T = any>(tabId: number, method: string, params?: object): Promise<T> {
+    const send = async (): Promise<T> =>
+      IS_FIREFOX
+        ? ((await firefoxCdp.sendCommand(tabId, method, params)) as T)
+        : ((await chrome.debugger.sendCommand({ tabId }, method, params)) as T);
     const state = this.getState(tabId);
     if (state && state.attachedByUs) {
-      return (await chrome.debugger.sendCommand({ tabId }, method, params)) as T;
+      return await send();
     }
     // Fallback: temporary session
-    return await this.withSession<T>(tabId, `send:${method}`, async () => {
-      return (await chrome.debugger.sendCommand({ tabId }, method, params)) as T;
-    });
+    return await this.withSession<T>(tabId, `send:${method}`, send);
   }
 }
+
+/** 调试事件源：Chrome 为 chrome.debugger，Firefox 为模拟层（只有 console / 异常 / 标签页关闭事件） */
+export const cdpEvents = {
+  get onEvent(): typeof chrome.debugger.onEvent {
+    return IS_FIREFOX ? (firefoxCdp.onEvent as any) : chrome.debugger.onEvent;
+  },
+  get onDetach(): typeof chrome.debugger.onDetach {
+    return IS_FIREFOX ? (firefoxCdp.onDetach as any) : chrome.debugger.onDetach;
+  },
+};
 
 export const cdpSessionManager = new CDPSessionManager();

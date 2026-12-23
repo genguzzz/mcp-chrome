@@ -3,7 +3,13 @@ import path from 'path';
 import os from 'os';
 import { execSync } from 'child_process';
 import { promisify } from 'util';
-import { COMMAND_NAME, DESCRIPTION, EXTENSION_ID, HOST_NAME } from './constant';
+import {
+  COMMAND_NAME,
+  DESCRIPTION,
+  EXTENSION_ID,
+  FIREFOX_EXTENSION_ID,
+  HOST_NAME,
+} from './constant';
 import { BrowserType, getBrowserConfig, detectInstalledBrowsers } from './browser-config';
 
 export const access = promisify(fs.access);
@@ -236,7 +242,9 @@ async function ensureWindowsFilePermissions(packageDistDir: string): Promise<voi
 /**
  * Create Native Messaging host manifest content
  */
-export async function createManifestContent(): Promise<any> {
+export async function createManifestContent(
+  browser: BrowserType = BrowserType.CHROME,
+): Promise<any> {
   const mainPath = await getMainPath();
 
   return {
@@ -244,7 +252,10 @@ export async function createManifestContent(): Promise<any> {
     description: DESCRIPTION,
     path: mainPath, // Node.js可执行文件路径
     type: 'stdio',
-    allowed_origins: [`chrome-extension://${EXTENSION_ID}/`],
+    // Firefox 用扩展 ID 白名单，Chromium 系用 origin 白名单
+    ...(browser === BrowserType.FIREFOX
+      ? { allowed_extensions: [FIREFOX_EXTENSION_ID] }
+      : { allowed_origins: [`chrome-extension://${EXTENSION_ID}/`] }),
   };
 }
 
@@ -318,13 +329,10 @@ export async function tryRegisterUserLevelHost(targetBrowsers?: BrowserType[]): 
       console.log(colorText(`Detected browsers: ${browsersToRegister.join(', ')}`, 'blue'));
     }
 
-    // 3. 创建清单内容
-    const manifest = await createManifestContent();
-
     let successCount = 0;
     const results: { browser: string; success: boolean; error?: string }[] = [];
 
-    // 4. 为每个浏览器注册
+    // 3. 为每个浏览器注册
     for (const browserType of browsersToRegister) {
       const config = getBrowserConfig(browserType);
       console.log(colorText(`\nRegistering for ${config.displayName}...`, 'blue'));
@@ -334,6 +342,7 @@ export async function tryRegisterUserLevelHost(targetBrowsers?: BrowserType[]): 
         await mkdir(path.dirname(config.userManifestPath), { recursive: true });
 
         // 写入清单文件
+        const manifest = await createManifestContent(browserType);
         await writeFile(config.userManifestPath, JSON.stringify(manifest, null, 2));
         console.log(colorText(`✓ Manifest written to ${config.userManifestPath}`, 'green'));
 
@@ -365,7 +374,7 @@ export async function tryRegisterUserLevelHost(targetBrowsers?: BrowserType[]): 
       }
     }
 
-    // 5. 报告结果
+    // 4. 报告结果
     console.log(colorText('\n===== Registration Summary =====', 'blue'));
     for (const result of results) {
       if (result.success) {

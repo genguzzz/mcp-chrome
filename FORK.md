@@ -48,3 +48,19 @@ scripts/install-local.sh --package  # build release artifacts into ./dist-releas
 - `chrome_close_tabs` accepts string ids; numeric-string `tabId`/`windowId` coerced for all tools.
 - Screenshot returns MCP image content (#395); file:// URLs (#305); `pagehide` instead of `unload` (#329);
   IP/localhost URL patterns (#362/#270); `read_page` hang after `get_web_content` (#406); debugger tools work while DevTools is open (#309/#191); `chrome_handle_dialog` takes `tabId`.
+
+## Firefox / Zen
+
+`scripts/install-local.sh --firefox` builds the MV2 xpi, deploys a separate bridge
+(`~/.local/share/mcp-chrome-bridge-firefox`) and registers it for Firefox-family browsers. The Chrome/Arc
+bridge, manifests and extension are left alone, and both can run at once: Firefox/Zen uses port **12307**
+(`http://127.0.0.1:12307/mcp`).
+
+- xpi: `~/Library/Application Support/mcp-chrome/mcp-chrome-firefox.xpi`. It is unsigned: Zen only installs it
+  permanently with `xpinstall.signatures.required=false`; otherwise load it from `about:debugging` (gone after restart).
+- `chrome.*` is rewritten to `browser.*` at build time. `chrome.debugger` is emulated in `utils/firefox-cdp.ts`
+  (injected page functions live in `utils/firefox-page-functions.ts`); commands it cannot do throw.
+- Not available: JS dialog handling, performance traces, WebSocket frames, uploading by local path (use
+  `base64Data` / `fileUrl`), console messages logged before the tool was called. Input events are `isTrusted=false`.
+- On pages whose CSP blocks eval, `chrome_javascript` runs in the content-script world (page globals through
+  `window.wrappedJSObject`).

@@ -342,7 +342,7 @@ import {
   cleanupModelCache,
 } from '@/utils/semantic-similarity-engine';
 import { BACKGROUND_MESSAGE_TYPES } from '@/common/message-types';
-import { LINKS } from '@/common/constants';
+import { LINKS, NATIVE_HOST } from '@/common/constants';
 import { getMessage } from '@/utils/i18n';
 import { useAgentTheme, type AgentThemeId } from '../sidepanel/composables/useAgentTheme';
 
@@ -514,7 +514,7 @@ const runFlow = async (flowId: string) => {
 
 const nativeConnectionStatus = ref<'unknown' | 'connected' | 'disconnected'>('unknown');
 const isConnecting = ref(false);
-const nativeServerPort = ref<number>(12306);
+const nativeServerPort = ref<number>(NATIVE_HOST.DEFAULT_PORT);
 
 const serverStatus = ref<{
   isRunning: boolean;
@@ -615,6 +615,14 @@ const getStatusClass = () => {
 // Open sidepanel and close popup
 async function openSidepanelAndClose(tab: string) {
   try {
+    const sidebar = (chrome as any).sidebarAction;
+    if (sidebar?.open) {
+      // Firefox：open() 必须在点击事件里同步调用，前面不能有 await
+      void sidebar.setPanel({ panel: `sidepanel.html?tab=${tab}` });
+      await sidebar.open();
+      window.close();
+      return;
+    }
     const current = await chrome.windows.getCurrent();
     if ((chrome.sidePanel as any)?.setOptions) {
       await (chrome.sidePanel as any).setOptions({

@@ -28,6 +28,14 @@ export async function openAgentChatSidepanel(
       path += `&view=chat&sessionId=${encodeURIComponent(sessionId)}`;
     }
 
+    // Firefox：侧边栏对应 sidebarAction；没有用户手势时 open() 会被拒绝，按尽力而为处理
+    const sidebar = (chrome as any).sidebarAction;
+    if (sidebar?.open) {
+      void sidebar.setPanel({ tabId, panel: path });
+      await sidebar.open();
+      return;
+    }
+
     // Configure sidepanel options for this tab
 
     const sidePanel = chrome.sidePanel as any;

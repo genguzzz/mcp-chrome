@@ -6,7 +6,8 @@
 // Native Host Configuration
 export const NATIVE_HOST = {
   NAME: 'com.chromemcp.nativehost',
-  DEFAULT_PORT: 12306,
+  // Firefox/Zen 用独立端口，避免与 Chrome/Arc 的 bridge 抢占 12306
+  DEFAULT_PORT: import.meta.env.FIREFOX ? 12307 : 12306,
 } as const;
 
 // Chrome Extension Icons

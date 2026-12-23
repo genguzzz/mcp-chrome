@@ -1,3 +1,4 @@
+import { NATIVE_HOST } from '@/common/constants';
 import { BACKGROUND_MESSAGE_TYPES } from '@/common/message-types';
 import {
   WEB_EDITOR_V2_ACTIONS,
@@ -14,7 +15,7 @@ import { openAgentChatSidepanel } from '../utils/sidepanel';
 
 const CONTEXT_MENU_ID = 'web_editor_toggle';
 const COMMAND_KEY = 'toggle_web_editor';
-const DEFAULT_NATIVE_SERVER_PORT = 12306;
+const DEFAULT_NATIVE_SERVER_PORT = NATIVE_HOST.DEFAULT_PORT;
 
 /** Storage key prefix for TX change session data (per-tab isolation) */
 const WEB_EDITOR_TX_CHANGED_SESSION_KEY_PREFIX = 'web-editor-v2-tx-changed-';

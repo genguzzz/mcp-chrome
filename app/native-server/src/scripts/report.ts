@@ -186,7 +186,7 @@ function resolveBrowsers(browserArg: string | undefined): BrowserType[] {
   }
 
   const normalized = browserArg.toLowerCase();
-  if (normalized === 'all') return [BrowserType.CHROME, BrowserType.CHROMIUM];
+  if (normalized === 'all') return Object.values(BrowserType);
   if (normalized === 'detect' || normalized === 'auto') {
     const detected = detectInstalledBrowsers();
     return detected.length > 0 ? detected : [BrowserType.CHROME, BrowserType.CHROMIUM];
@@ -194,7 +194,9 @@ function resolveBrowsers(browserArg: string | undefined): BrowserType[] {
 
   const parsed = parseBrowserType(normalized);
   if (!parsed) {
-    throw new Error(`Invalid browser: ${browserArg}. Use 'chrome', 'chromium', or 'all'`);
+    throw new Error(
+      `Invalid browser: ${browserArg}. Use 'chrome', 'chromium', 'firefox', or 'all'`,
+    );
   }
   return [parsed];
 }

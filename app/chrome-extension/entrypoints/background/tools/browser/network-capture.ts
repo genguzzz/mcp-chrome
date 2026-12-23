@@ -1,3 +1,4 @@
+import { IS_FIREFOX } from '@/utils/browser-env';
 import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
@@ -244,11 +245,13 @@ class NetworkCaptureTool extends BaseBrowserToolExecutor {
       resourceTypes: args.resourceTypes as any,
       methods: args.methods as any,
     };
-    const result = wantBody
+    // Firefox 没有 debugger 后端，但 webRequest 能直接拿到响应体
+    const useDebugger = wantBody && !IS_FIREFOX;
+    const result = useDebugger
       ? await networkDebuggerStartTool.execute(startArgs)
-      : await networkCaptureStartTool.execute(startArgs);
+      : await networkCaptureStartTool.execute({ ...startArgs, captureResponseBody: wantBody });
     return decorateJsonResult(result, {
-      backend: wantBody ? 'debugger' : 'webRequest',
+      backend: useDebugger ? 'debugger' : 'webRequest',
       needResponseBody: wantBody,
       hint: 'Use action="list" (with sinceSeq for incremental polling) to inspect while capturing, action="get" for details/curl, action="stop" to finish, action="export" for HAR.',
     });
@@ -301,7 +304,8 @@ class NetworkCaptureTool extends BaseBrowserToolExecutor {
         : `Capture complete. ${records.length} requests captured.`,
       captureId: archive.captureId,
       backend: archive.backend,
-      needResponseBody: archive.backend === 'debugger',
+      needResponseBody:
+        archive.backend === 'debugger' || (archive.settings as any)?.captureResponseBody === true,
       stoppedBy: archive.stoppedBy,
       tabId: primaryTab?.tabId,
       tabUrl: primaryTab?.url || 'N/A',

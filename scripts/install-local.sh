@@ -7,6 +7,8 @@
 #   scripts/install-local.sh            build + install both
 #   scripts/install-local.sh --native   native host only
 #   scripts/install-local.sh --ext      extension only
+#   scripts/install-local.sh --firefox  Firefox / Zen: build the xpi, deploy + register its bridge (port 12307).
+#                                       Does not touch the Chrome/Arc bridge, manifests or extension.
 #   scripts/install-local.sh --package  build + write release artifacts to ./dist-release (no install)
 set -euo pipefail
 
@@ -14,6 +16,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-all}"
 DEPLOY_DIR="${MCP_BRIDGE_DEPLOY_DIR:-$HOME/.local/share/mcp-chrome-bridge}"
 EXT_DIR="${MCP_EXTENSION_DIR:-$HOME/Library/Application Support/mcp-chrome/extension}"
+FIREFOX_BRIDGE_DIR="${MCP_FIREFOX_BRIDGE_DIR:-$HOME/.local/share/mcp-chrome-bridge-firefox}"
+FIREFOX_XPI="${MCP_FIREFOX_XPI:-$HOME/Library/Application Support/mcp-chrome/mcp-chrome-firefox.xpi}"
 PORT=12306
 export COREPACK_ENABLE_STRICT=0
 PNPM=(npx -y pnpm@8) # lockfile v6 needs pnpm 8
@@ -73,6 +77,10 @@ install_native() {
   fi
   (cd "$DEPLOY_DIR" && npm link --ignore-scripts >/dev/null 2>&1) || ln -sfn "$DEPLOY_DIR" "$groot/mcp-chrome-bridge"
   "$groot/mcp-chrome-bridge/dist/cli.js" register >/dev/null 2>&1 || log "WARN: register failed (manifests may already be fine)"
+  # `register` also detects Firefox/Zen; keep those pointed at their own bridge when it is installed
+  if [ -f "$FIREFOX_BRIDGE_DIR/dist/cli.js" ]; then
+    node "$FIREFOX_BRIDGE_DIR/dist/cli.js" register --browser firefox >/dev/null
+  fi
   restart_bridge
 }
 
@@ -91,7 +99,23 @@ install_ext() {
   fi
 }
 
+install_firefox() {
+  log "building extension (firefox)"
+  "${PNPM[@]}" --filter chrome-mcp-server build:firefox >/dev/null
+  log "deploying native host to $FIREFOX_BRIDGE_DIR"
+  rm -rf "$FIREFOX_BRIDGE_DIR.new"
+  "${PNPM[@]}" --filter mcp-chrome-bridge deploy --prod "$FIREFOX_BRIDGE_DIR.new" >/dev/null
+  rm -rf "$FIREFOX_BRIDGE_DIR.new/dist" && cp -R app/native-server/dist "$FIREFOX_BRIDGE_DIR.new/dist"
+  rm -rf "$FIREFOX_BRIDGE_DIR.old"; [ -d "$FIREFOX_BRIDGE_DIR" ] && mv "$FIREFOX_BRIDGE_DIR" "$FIREFOX_BRIDGE_DIR.old"
+  mv "$FIREFOX_BRIDGE_DIR.new" "$FIREFOX_BRIDGE_DIR"
+  node "$FIREFOX_BRIDGE_DIR/dist/cli.js" register --browser firefox >/dev/null
+  mkdir -p "$(dirname "$FIREFOX_XPI")"; rm -f "$FIREFOX_XPI"
+  (cd "$ROOT/app/chrome-extension/.output/firefox-mv2" && zip -qr -X "$FIREFOX_XPI" .)
+  log "xpi: $FIREFOX_XPI (install it from about:addons; restart the browser to pick up a new bridge)"
+}
+
 case "$MODE" in
+  --firefox) build_native; install_firefox ;;
   --native) build_native; install_native ;;
   --ext) build_ext; install_ext ;;
   --package)

@@ -2,7 +2,7 @@ import { stdin, stdout } from 'process';
 import { Server } from './server';
 import { v4 as uuidv4 } from 'uuid';
 import { NativeMessageType } from 'chrome-mcp-shared';
-import { TIMEOUTS } from './constant';
+import { CHROME_MCP_PORT_ENV, TIMEOUTS } from './constant';
 import fileHandler from './file-handler';
 
 /**
@@ -20,6 +20,7 @@ interface PendingRequest {
 
 export class NativeMessagingHost {
   private associatedServer: Server | null = null;
+  private ownsPortEnv = false;
   private pendingRequests: Map<string, PendingRequest> = new Map();
   private cleaningUp = false;
 
@@ -247,6 +248,12 @@ export class NativeMessagingHost {
       }
 
       await this.associatedServer.start(port, this);
+      // 内置 agent 通过该环境变量找到本进程的 MCP 地址（Firefox/Zen 用的不是默认端口）
+      // 用户自己设置的值优先；我们写入的值在换端口重启时要跟着更新
+      if (!process.env[CHROME_MCP_PORT_ENV] || this.ownsPortEnv) {
+        process.env[CHROME_MCP_PORT_ENV] = String(port);
+        this.ownsPortEnv = true;
+      }
 
       this.sendMessage({
         type: NativeMessageType.SERVER_STARTED,

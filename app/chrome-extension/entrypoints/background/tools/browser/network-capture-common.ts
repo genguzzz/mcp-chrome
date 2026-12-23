@@ -6,6 +6,8 @@
  * - HAR 1.2 export, curl generation, file saving via chrome.downloads
  */
 
+import { toDownloadableUrl } from '@/utils/browser-env';
+
 export type CaptureBackend = 'webRequest' | 'debugger';
 
 export interface WsFrame {
@@ -806,7 +808,7 @@ export async function saveTextToDownloads(
 
   const b64 = utf8ToBase64(text);
   const downloadId = await chrome.downloads.download({
-    url: `data:${mimeType};base64,${b64}`,
+    url: toDownloadableUrl(`data:${mimeType};base64,${b64}`),
     filename: safe,
     saveAs: false,
     conflictAction: 'uniquify',

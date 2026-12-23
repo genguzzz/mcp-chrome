@@ -1,7 +1,7 @@
 import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
-import { cdpSessionManager } from '@/utils/cdp-session-manager';
+import { cdpEvents, cdpSessionManager } from '@/utils/cdp-session-manager';
 import { consoleBuffer, BufferedConsoleMessage, BufferedConsoleException } from './console-buffer';
 
 const DEFAULT_MAX_MESSAGES = 100;
@@ -429,7 +429,7 @@ class ConsoleTool extends BaseBrowserToolExecutor {
         }
       };
 
-      chrome.debugger.onEvent.addListener(eventListener);
+      cdpEvents.onEvent.addListener(eventListener);
 
       try {
         // Enable Runtime domain first to capture console API calls and exceptions
@@ -570,7 +570,7 @@ class ConsoleTool extends BaseBrowserToolExecutor {
         }
       } finally {
         // Clean up
-        chrome.debugger.onEvent.removeListener(eventListener);
+        cdpEvents.onEvent.removeListener(eventListener);
 
         // 如果 buffer 模式正在使用这个 tab，不要关闭 Runtime/Log 域
         const keepDomainsEnabled = consoleBuffer.isCapturing(tabId);

@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { NATIVE_SERVER_PORT } from '../constant/index.js';
+import { getChromeMcpUrl } from '../constant/index.js';
 
 export interface CliToolInvocation {
   /**
@@ -22,7 +22,7 @@ export interface CliToolInvocation {
 export interface AgentToolBridgeOptions {
   /**
    * Base URL of the local MCP HTTP endpoint (e.g. http://127.0.0.1:12306/mcp).
-   * If omitted, DEFAULT_SERVER_PORT from chrome-mcp-shared is used.
+   * If omitted, the port this process is actually listening on is used.
    */
   mcpUrl?: string;
 }
@@ -36,13 +36,12 @@ export interface AgentToolBridgeOptions {
  */
 export class AgentToolBridge {
   private readonly client: Client;
-  private readonly transport: StreamableHTTPClientTransport;
+  private readonly mcpUrl?: string;
+  /** 首次使用时才创建：构造时 HTTP 服务还没启动，端口未知 */
+  private transport?: StreamableHTTPClientTransport;
 
   constructor(options: AgentToolBridgeOptions = {}) {
-    const url =
-      options.mcpUrl || `http://127.0.0.1:${process.env.MCP_HTTP_PORT || NATIVE_SERVER_PORT}/mcp`;
-
-    this.transport = new StreamableHTTPClientTransport(new URL(url));
+    this.mcpUrl = options.mcpUrl;
     this.client = new Client(
       {
         name: 'chrome-mcp-agent-bridge',
@@ -57,9 +56,10 @@ export class AgentToolBridge {
    */
   async ensureConnected(): Promise<void> {
     // Client.connect is idempotent; repeated calls reuse the same transport session.
-    if ((this.transport as any)._sessionId) {
+    if ((this.transport as any)?._sessionId) {
       return;
     }
+    this.transport ??= new StreamableHTTPClientTransport(new URL(this.mcpUrl || getChromeMcpUrl()));
     await this.client.connect(this.transport);
   }
 

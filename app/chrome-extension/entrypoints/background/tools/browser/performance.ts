@@ -1,7 +1,7 @@
 import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
-import { cdpSessionManager } from '@/utils/cdp-session-manager';
+import { cdpEvents, cdpSessionManager } from '@/utils/cdp-session-manager';
 
 type OwnerTag = 'performance';
 
@@ -190,7 +190,7 @@ class PerformanceStartTraceTool extends BaseBrowserToolExecutor {
           }
         },
       };
-      chrome.debugger.onEvent.addListener(state.listener);
+      cdpEvents.onEvent.addListener(state.listener);
       sessions.set(tabId, state);
 
       // Start tracing with categories
@@ -279,7 +279,7 @@ class PerformanceStopTraceTool extends BaseBrowserToolExecutor {
 
       // Cleanup event listener and detach
       try {
-        chrome.debugger.onEvent.removeListener(session.listener);
+        cdpEvents.onEvent.removeListener(session.listener);
       } catch {
         // ignore
       }

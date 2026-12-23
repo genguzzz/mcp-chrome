@@ -11,7 +11,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import { EXTENSION_ID, HOST_NAME, COMMAND_NAME } from './constant';
+import { EXTENSION_ID, FIREFOX_EXTENSION_ID, HOST_NAME, COMMAND_NAME } from './constant';
 import {
   BrowserType,
   detectInstalledBrowsers,
@@ -411,11 +411,13 @@ function resolveNodeCandidate(distDir: string): NodeResolutionResult {
 function resolveTargetBrowsers(browserArg: string | undefined): BrowserType[] | undefined {
   if (!browserArg) return undefined;
   const normalized = browserArg.toLowerCase();
-  if (normalized === 'all') return [BrowserType.CHROME, BrowserType.CHROMIUM];
+  if (normalized === 'all') return Object.values(BrowserType);
   if (normalized === 'detect' || normalized === 'auto') return undefined;
   const parsed = parseBrowserType(normalized);
   if (!parsed) {
-    throw new Error(`Invalid browser: ${browserArg}. Use 'chrome', 'chromium', or 'all'`);
+    throw new Error(
+      `Invalid browser: ${browserArg}. Use 'chrome', 'chromium', 'firefox', or 'all'`,
+    );
   }
   return [parsed];
 }
@@ -801,8 +803,10 @@ export async function collectDoctorReport(options: DoctorOptions): Promise<Docto
   });
 
   // Check 5: Manifest checks per browser
-  const expectedOrigin = `chrome-extension://${EXTENSION_ID}/`;
   for (const browser of browsersToCheck) {
+    const isFirefox = browser === BrowserType.FIREFOX;
+    const allowKey = isFirefox ? 'allowed_extensions' : 'allowed_origins';
+    const expectedOrigin = isFirefox ? FIREFOX_EXTENSION_ID : `chrome-extension://${EXTENSION_ID}/`;
     const config = getBrowserConfig(browser);
     const candidates = [config.userManifestPath, config.systemManifestPath];
     const found = candidates.find((p) => fs.existsSync(p));
@@ -849,9 +853,9 @@ export async function collectDoctorReport(options: DoctorOptions): Promise<Docto
       if (actual !== expected) issues.push('path does not match installed wrapper');
       if (!fs.existsSync(manifest.path)) issues.push('path target does not exist');
     }
-    const allowedOrigins = manifest.allowed_origins;
+    const allowedOrigins = manifest[allowKey];
     if (!Array.isArray(allowedOrigins) || !allowedOrigins.includes(expectedOrigin)) {
-      issues.push(`allowed_origins missing ${expectedOrigin}`);
+      issues.push(`${allowKey} missing ${expectedOrigin}`);
     }
 
     checks.push({

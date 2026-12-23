@@ -14,6 +14,10 @@ const CHROME_EXTENSION_KEY = process.env.CHROME_EXTENSION_KEY;
 // Detect dev mode early for manifest-level switches
 const IS_DEV = process.env.NODE_ENV !== 'production' && process.env.MODE !== 'production';
 
+// Firefox / Zen 扩展 ID，native host 的 allowed_extensions 必须与之一致（native-server/src/scripts/constant.ts）
+const FIREFOX_EXTENSION_ID = 'mcp-chrome@genguzzz.local';
+const CHROME_ONLY_PERMISSIONS = ['debugger', 'offscreen', 'sidePanel'];
+
 // See https://wxt.dev/api/config.html
 export default defineConfig({
   modules: ['@wxt-dev/module-vue'],
@@ -31,9 +35,21 @@ export default defineConfig({
     //   '--remote-debugging-port=9222',
     // ],
   },
-  manifest: {
+  hooks: {
+    'build:manifestGenerated': (_wxt, manifest) => {
+      // Firefox 默认在安装后自动弹出侧边栏
+      if (manifest.sidebar_action) manifest.sidebar_action.open_at_install = false;
+    },
+  },
+  manifest: ({ browser }) => ({
     // Use environment variable for the key, fallback to undefined if not set
-    key: CHROME_EXTENSION_KEY,
+    ...(browser === 'firefox'
+      ? {
+          browser_specific_settings: {
+            gecko: { id: FIREFOX_EXTENSION_ID, strict_min_version: '128.0' },
+          },
+        }
+      : { key: CHROME_EXTENSION_KEY }),
     default_locale: 'zh_CN',
     name: '__MSG_extensionName__',
     description: '__MSG_extensionDescription__',
@@ -55,7 +71,11 @@ export default defineConfig({
       'alarms',
       // Allow programmatic control of Chrome Side Panel
       'sidePanel',
-    ],
+      // 仅 Firefox：filterResponseData 读取响应体需要
+      'webRequestBlocking',
+    ].filter((p) =>
+      browser === 'firefox' ? !CHROME_ONLY_PERMISSIONS.includes(p) : p !== 'webRequestBlocking',
+    ) as any,
     host_permissions: ['<all_urls>'],
     options_ui: {
       page: 'options.html',
@@ -67,9 +87,7 @@ export default defineConfig({
     },
     // Chrome Side Panel entry for workflow management
     // Ref: https://developer.chrome.com/docs/extensions/reference/api/sidePanel
-    side_panel: {
-      default_path: 'sidepanel.html',
-    },
+    ...(browser === 'firefox' ? {} : { side_panel: { default_path: 'sidepanel.html' } }),
     // Keyboard shortcuts for quick triggers
     commands: {
       // run_quick_trigger_1: {
@@ -112,16 +130,22 @@ export default defineConfig({
     ...(IS_DEV
       ? {}
       : {
-          cross_origin_embedder_policy: { value: 'require-corp' as const },
-          cross_origin_opener_policy: { value: 'same-origin' as const },
+          ...(browser === 'firefox'
+            ? {}
+            : {
+                cross_origin_embedder_policy: { value: 'require-corp' as const },
+                cross_origin_opener_policy: { value: 'same-origin' as const },
+              }),
           content_security_policy: {
             // Allow inline styles injected by Vite (compiled CSS) and data images used in UI thumbnails
             extension_pages:
               "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;",
           },
         }),
-  },
+  }),
   vite: (env) => ({
+    // Firefox MV2 的 chrome.* 只支持回调，browser.* 才返回 Promise；编译期统一替换
+    ...(env.browser === 'firefox' ? { define: { chrome: 'browser' } } : {}),
     plugins: [
       // TailwindCSS v4 Vite plugin – no PostCSS config required
       tailwindcss(),
@@ -159,7 +183,8 @@ export default defineConfig({
     ],
     build: {
       // 我们的构建产物需要兼容到es6
-      target: 'es2015',
+      // Firefox 用新目标：降级会给注入页面的 async 函数引入外部辅助函数，注入后找不到
+      target: env.browser === 'firefox' ? 'firefox128' : 'es2015',
       // 非生产环境下生成sourcemap
       sourcemap: env.mode !== 'production',
       // 禁用gzip 压缩大小报告，因为压缩大型文件可能会很慢

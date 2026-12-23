@@ -13,6 +13,7 @@
  * - Offscreen document encoding via gifenc
  */
 
+import { toDownloadableUrl } from '@/utils/browser-env';
 import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
@@ -521,7 +522,7 @@ async function stopRecording(): Promise<GifResult> {
         : `${outputFilename}.gif`;
 
       const downloadId = await chrome.downloads.download({
-        url: dataUrl,
+        url: toDownloadableUrl(dataUrl),
         filename: fullFilename,
         saveAs: false,
       });
@@ -836,7 +837,7 @@ class GifRecorderTool extends BaseBrowserToolExecutor {
               : `${outputFilename}.gif`;
 
             const downloadId = await chrome.downloads.download({
-              url: dataUrl,
+              url: toDownloadableUrl(dataUrl),
               filename: fullFilename,
               saveAs: false,
             });
@@ -991,7 +992,7 @@ class GifRecorderTool extends BaseBrowserToolExecutor {
               : `${outputFilename}.gif`;
 
             const downloadId = await chrome.downloads.download({
-              url: dataUrl,
+              url: toDownloadableUrl(dataUrl),
               filename: fullFilename,
               saveAs: false,
             });

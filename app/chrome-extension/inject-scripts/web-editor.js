@@ -624,7 +624,10 @@
         text: v,
       });
       try {
-        const resp = await chrome.runtime.sendMessage({ type: 'web_editor_apply', payload });
+        const resp = await (globalThis.browser || chrome).runtime.sendMessage({
+          type: 'web_editor_apply',
+          payload,
+        });
         if (resp && resp.success) {
           showToast(state, `Agent accepted (requestId=${resp.requestId || 'n/a'})`, 'success');
         } else {
@@ -678,7 +681,10 @@
         style: map,
       });
       try {
-        const resp = await chrome.runtime.sendMessage({ type: 'web_editor_apply', payload });
+        const resp = await (globalThis.browser || chrome).runtime.sendMessage({
+          type: 'web_editor_apply',
+          payload,
+        });
         if (resp && resp.success) {
           showToast(state, `Agent accepted (requestId=${resp.requestId || 'n/a'})`, 'success');
         } else {

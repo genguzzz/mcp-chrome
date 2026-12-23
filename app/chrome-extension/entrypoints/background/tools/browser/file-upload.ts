@@ -2,6 +2,8 @@ import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
 import { cdpSessionManager } from '@/utils/cdp-session-manager';
+import { IS_FIREFOX } from '@/utils/browser-env';
+import { setInputFilesInFirefox } from '@/utils/firefox-cdp';
 
 interface FileUploadToolParams {
   selector: string; // CSS selector for the file input element
@@ -66,6 +68,16 @@ class FileUploadTool extends BaseBrowserToolExecutor {
           return createErrorResponse('Failed to prepare file for upload');
         }
         files = [tempFilePath];
+      }
+
+      if (IS_FIREFOX) {
+        const mimeType = /^data:([^;,]+)/.exec(base64Data || '')?.[1] || '';
+        const base64 = base64Data
+          ? base64Data.replace(/^data:.*?;base64,/, '')
+          : await this.readPreparedFile(files[0]);
+        const name = fileName || files[0].split(/[\\/]/).pop() || 'uploaded-file';
+        await setInputFilesInFirefox(tabId, selector, [{ name, mimeType, base64 }]);
+        return this.successResponse(files, selector);
       }
 
       // Use shared CDP session manager to attach/do work/detach safely
@@ -135,21 +147,7 @@ class FileUploadTool extends BaseBrowserToolExecutor {
         });
       });
 
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              success: true,
-              message: 'File(s) uploaded successfully',
-              files: files,
-              selector: selector,
-              fileCount: files.length,
-            }),
-          },
-        ],
-        isError: false,
-      };
+      return this.successResponse(files, selector);
     } catch (error) {
       console.error('Error in file upload operation:', error);
 
@@ -159,6 +157,34 @@ class FileUploadTool extends BaseBrowserToolExecutor {
         `Error uploading file: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  private successResponse(files: string[], selector: string): ToolResult {
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            success: true,
+            message: 'File(s) uploaded successfully',
+            files,
+            selector,
+            fileCount: files.length,
+          }),
+        },
+      ],
+      isError: false,
+    };
+  }
+
+  /** Firefox 只能传文件内容；native host 出于安全只允许读取它自己的临时目录 */
+  private async readPreparedFile(path: string): Promise<string> {
+    const { sendNativeFileOperation } = await import('../../native-host');
+    const res = await sendNativeFileOperation({ action: 'readBase64File', filePath: path });
+    if (res.success && typeof res.base64Data === 'string') return res.base64Data;
+    throw new Error(
+      `Firefox/Zen cannot upload a local file by path (${res.error || 'read failed'}). Pass base64Data (with fileName) or fileUrl instead.`,
+    );
   }
 
   // All debugger attach/detach is centrally managed by cdpSessionManager

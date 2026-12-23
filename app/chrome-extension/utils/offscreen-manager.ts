@@ -3,6 +3,23 @@
  * Ensures only one offscreen document is created across the entire extension to avoid conflicts
  */
 
+import { IS_FIREFOX } from './browser-env';
+
+const FIREFOX_FRAME_ID = 'mcp-offscreen-frame';
+
+/** Firefox 的后台页本身有 DOM：把 offscreen.html 放进后台页的 iframe，它是独立的扩展上下文，能正常收发消息 */
+async function createFirefoxOffscreenFrame(): Promise<void> {
+  if (document.getElementById(FIREFOX_FRAME_ID)) return;
+  const frame = document.createElement('iframe');
+  frame.id = FIREFOX_FRAME_ID;
+  frame.src = chrome.runtime.getURL('offscreen.html');
+  await new Promise<void>((resolve, reject) => {
+    frame.onload = () => resolve();
+    frame.onerror = () => reject(new Error('Failed to load offscreen.html'));
+    document.body.appendChild(frame);
+  });
+}
+
 export class OffscreenManager {
   private static instance: OffscreenManager | null = null;
   private isCreated = false;
@@ -43,6 +60,12 @@ export class OffscreenManager {
 
   private async _doCreateOffscreenDocument(): Promise<void> {
     try {
+      if (IS_FIREFOX) {
+        await createFirefoxOffscreenFrame();
+        this.isCreated = true;
+        return;
+      }
+
       if (!chrome.offscreen) {
         throw new Error('Offscreen API not available. Chrome 109+ required.');
       }
@@ -84,6 +107,11 @@ export class OffscreenManager {
    */
   public async closeOffscreenDocument(): Promise<void> {
     try {
+      if (IS_FIREFOX) {
+        document.getElementById(FIREFOX_FRAME_ID)?.remove();
+        this.isCreated = false;
+        return;
+      }
       if (chrome.offscreen && this.isCreated) {
         await chrome.offscreen.closeDocument();
         this.isCreated = false;
@@ -103,6 +131,5 @@ export class OffscreenManager {
     this.createPromise = null;
   }
 }
-
 
 export const offscreenManager = OffscreenManager.getInstance();

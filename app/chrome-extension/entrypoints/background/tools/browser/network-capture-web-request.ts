@@ -1,3 +1,4 @@
+import { IS_FIREFOX } from '@/utils/browser-env';
 import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
@@ -35,9 +36,12 @@ export interface NetworkCaptureStartToolParams extends CaptureFilterSpec {
   includeTracking?: boolean;
   reload?: boolean;
   captureId?: string;
+  /** 仅 Firefox：用 webRequest.filterResponseData 记录响应体 */
+  captureResponseBody?: boolean;
 }
 
 interface CaptureOptions {
+  captureResponseBody: boolean;
   captureId: string;
   maxCaptureTime: number;
   inactivityTimeout: number;
@@ -191,7 +195,7 @@ class NetworkCaptureStartTool extends BaseBrowserToolExecutor {
   // ---------------------------------------------------------------------------
 
   private shouldSkip(info: CaptureInfo, url: string, method: string, rawType: string): boolean {
-    if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('chrome-extension:'))
+    if (url.startsWith('data:') || url.startsWith('blob:') || /^(chrome|moz)-extension:/.test(url))
       return true;
     const lower = String(url || '').toLowerCase();
     if (
@@ -310,13 +314,17 @@ class NetworkCaptureStartTool extends BaseBrowserToolExecutor {
         requestTime: details.timeStamp,
         frameId: details.frameId,
       };
-      if (details.initiator) rec.initiator = { url: details.initiator };
+      const initiator = details.initiator || (details as any).originUrl; // Firefox 用 originUrl
+      if (initiator) rec.initiator = { url: initiator };
       if (redirectedFrom) rec.redirectedFrom = redirectedFrom;
       if (details.requestBody) {
         const body = this.processRequestBody(details.requestBody, info.options.maxBodySize);
         if (body) Object.assign(rec, body);
       }
       this.insert(info, rec);
+      if (info.options.captureResponseBody && details.type !== ('websocket' as any)) {
+        this.recordResponseBody(info, details.requestId);
+      }
       this.updateLastActivityTime(details.tabId);
     };
 
@@ -401,7 +409,9 @@ class NetworkCaptureStartTool extends BaseBrowserToolExecutor {
     const filter = { urls: ['<all_urls>'] };
     chrome.webRequest.onBeforeRequest.addListener(this.listeners.onBeforeRequest, filter, [
       'requestBody',
-    ]);
+      // Firefox 的 filterResponseData 只能在 blocking 监听器里创建
+      ...(IS_FIREFOX ? ['blocking'] : []),
+    ] as any);
     // 'extraHeaders' is required to see Cookie / Set-Cookie / Referer etc.
     const addWithExtra = (event: any, listener: any, base: string) => {
       try {
@@ -423,6 +433,63 @@ class NetworkCaptureStartTool extends BaseBrowserToolExecutor {
     );
     chrome.webRequest.onCompleted.addListener(this.listeners.onCompleted, filter);
     chrome.webRequest.onErrorOccurred.addListener(this.listeners.onErrorOccurred, filter);
+  }
+
+  /** 旁路记录响应体：数据原样写回页面，只留一份不超过 maxBodySize 的副本 */
+  private recordResponseBody(info: CaptureInfo, requestId: string): void {
+    const limit = info.options.maxBodySize;
+    const filter = (chrome.webRequest as any).filterResponseData(requestId);
+    const chunks: Uint8Array[] = [];
+    let kept = 0;
+    let total = 0;
+    filter.ondata = (event: { data: ArrayBuffer }) => {
+      filter.write(event.data);
+      total += event.data.byteLength;
+      if (kept >= limit) return;
+      const part = new Uint8Array(event.data).slice(0, limit - kept);
+      chunks.push(part);
+      kept += part.byteLength;
+    };
+    filter.onstop = () => {
+      filter.close();
+      const rec = info.requests.get(requestId);
+      if (!rec) return;
+      const bytes = new Uint8Array(kept);
+      let offset = 0;
+      for (const c of chunks) {
+        bytes.set(c, offset);
+        offset += c.byteLength;
+      }
+      rec.responseBodySize = total;
+      if (total > kept) rec.responseBodyTruncated = true;
+      const text = this.decodeBody(bytes, rec, total > kept);
+      if (text === null) {
+        rec.responseBody = bytesToBase64(bytes);
+        rec.base64Encoded = true;
+      } else {
+        rec.responseBody = text;
+      }
+      this.updateLastActivityTime(info.tabId);
+    };
+    // 重定向、缓存失效等情况会走到这里，新的一跳会重新创建 filter
+    filter.onerror = () => {};
+  }
+
+  private decodeBody(bytes: Uint8Array, rec: CapturedRecord, truncated: boolean): string | null {
+    const contentType =
+      Object.entries(rec.responseHeaders || {}).find(
+        ([k]) => k.toLowerCase() === 'content-type',
+      )?.[1] || '';
+    const charset = /charset=["']?([\w-]+)/i.exec(contentType)?.[1];
+    const textual = /^(text\/|application\/(.*\+)?(json|xml|javascript))/i.test(contentType);
+    if (charset || (truncated && textual)) {
+      try {
+        return new TextDecoder(charset || 'utf-8').decode(bytes);
+      } catch {
+        // 未知字符集：按下面的规则处理
+      }
+    }
+    return bytesToTextIfUtf8(bytes);
   }
 
   private removeListeners(): void {
@@ -595,6 +662,7 @@ class NetworkCaptureStartTool extends BaseBrowserToolExecutor {
       maxRequests: clampNumber(args.maxRequests, DEFAULT_MAX_REQUESTS, 1, MAX_REQUESTS_CAP),
       maxBodySize: clampNumber(args.maxBodySize, DEFAULT_MAX_BODY_SIZE, 1024, 50 * 1024 * 1024),
       includeTracking: args.includeTracking === true,
+      captureResponseBody: IS_FIREFOX && args.captureResponseBody === true,
       filterSpec: {
         urlFilter: args.urlFilter,
         resourceTypes: args.resourceTypes,

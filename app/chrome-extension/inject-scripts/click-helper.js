@@ -267,9 +267,19 @@ if (window.__CLICK_HELPER_INITIALIZED__) {
     const down = new MouseEvent('mousedown', base);
     const up = new MouseEvent('mouseup', base);
     const click = new MouseEvent('click', base);
+    let downAllowed = true;
     try {
-      element.dispatchEvent(down);
+      downAllowed = element.dispatchEvent(down);
     } catch {}
+    // 合成事件不会像真实点击那样转移焦点，补上，否则随后的键盘输入会落到 body
+    if (downAllowed && base.button === 0) {
+      try {
+        const focusable = element.closest(
+          'a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=""],[contenteditable="true"]',
+        );
+        if (focusable) focusable.focus({ preventScroll: true });
+      } catch {}
+    }
     try {
       element.dispatchEvent(up);
     } catch {}

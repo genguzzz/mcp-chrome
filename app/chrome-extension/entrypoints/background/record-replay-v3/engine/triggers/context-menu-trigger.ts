@@ -10,6 +10,7 @@
  * - Captures click info and tab info for trigger context
  */
 
+import { IS_FIREFOX } from '@/utils/browser-env';
 import type { TriggerId } from '../../domain/ids';
 import type { TriggerSpecByKind } from '../../domain/triggers';
 import type { TriggerFireCallback, TriggerHandler, TriggerHandlerFactory } from './trigger-handler';
@@ -168,7 +169,9 @@ export function createContextMenuTriggerHandler(
       if (!trigger) return;
 
       // Remove menu item
-      if (chrome.contextMenus?.remove) {
+      if (IS_FIREFOX) {
+        await Promise.resolve(chrome.contextMenus.remove(trigger.menuItemId)).catch(() => {});
+      } else if (chrome.contextMenus?.remove) {
         await new Promise<void>((resolve) => {
           chrome.contextMenus.remove(trigger.menuItemId, () => {
             // Ignore errors (item may not exist)

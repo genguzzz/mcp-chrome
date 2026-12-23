@@ -1,4 +1,4 @@
-import { cdpSessionManager } from '@/utils/cdp-session-manager';
+import { cdpEvents, cdpSessionManager } from '@/utils/cdp-session-manager';
 
 /**
  * ConsoleBuffer - 持久化的控制台日志缓冲管理器
@@ -150,8 +150,8 @@ class ConsoleBuffer {
     }
     ConsoleBuffer.instance = this;
 
-    chrome.debugger.onEvent.addListener(this.handleDebuggerEvent.bind(this));
-    chrome.debugger.onDetach.addListener(this.handleDebuggerDetach.bind(this));
+    cdpEvents.onEvent.addListener(this.handleDebuggerEvent.bind(this));
+    cdpEvents.onDetach.addListener(this.handleDebuggerDetach.bind(this));
     chrome.tabs.onRemoved.addListener(this.handleTabRemoved.bind(this));
     chrome.tabs.onUpdated.addListener(this.handleTabUpdated.bind(this));
   }

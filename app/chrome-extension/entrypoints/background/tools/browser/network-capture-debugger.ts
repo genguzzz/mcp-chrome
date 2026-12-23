@@ -1,7 +1,7 @@
 import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
-import { cdpSessionManager } from '@/utils/cdp-session-manager';
+import { cdpEvents, cdpSessionManager } from '@/utils/cdp-session-manager';
 import { NETWORK_FILTERS } from '@/common/constants';
 import {
   base64ToBytes,
@@ -132,8 +132,8 @@ class NetworkDebuggerStartTool extends BaseBrowserToolExecutor {
     }
     NetworkDebuggerStartTool.instance = this;
 
-    chrome.debugger.onEvent.addListener(this.handleDebuggerEvent.bind(this));
-    chrome.debugger.onDetach.addListener(this.handleDebuggerDetach.bind(this));
+    cdpEvents.onEvent.addListener(this.handleDebuggerEvent.bind(this));
+    cdpEvents.onDetach.addListener(this.handleDebuggerDetach.bind(this));
     chrome.tabs.onRemoved.addListener(this.handleTabRemoved.bind(this));
     chrome.tabs.onCreated.addListener(this.handleTabCreated.bind(this));
   }

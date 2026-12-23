@@ -16,6 +16,7 @@
 import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
+import { IS_FIREFOX } from '@/utils/browser-env';
 import { cdpSessionManager } from '@/utils/cdp-session-manager';
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
@@ -35,6 +36,9 @@ const CDP_SESSION_KEY = 'javascript';
 // ============================================================================
 
 type ExecutionEngine = 'cdp' | 'scripting';
+
+// Firefox 没有 CDP，主路径由 scripting 模拟
+const PRIMARY_ENGINE: ExecutionEngine = IS_FIREFOX ? 'scripting' : 'cdp';
 
 type ErrorKind =
   | 'debugger_conflict'
@@ -89,12 +93,14 @@ type ExecutionSuccess = {
   output: string;
   truncated: boolean;
   redacted: boolean;
+  isolatedWorld?: boolean;
 };
 
 type ExecutionFailure = {
   ok: false;
   engine: ExecutionEngine;
   error: ExecutionError;
+  isolatedWorld?: boolean;
 };
 
 type ExecutionResult = ExecutionSuccess | ExecutionFailure;
@@ -177,6 +183,8 @@ interface CDPExceptionDetails {
 }
 
 interface CDPEvaluateResult {
+  /** 仅 Firefox：页面 CSP 禁止 eval，代码改在隔离环境执行 */
+  isolatedWorld?: boolean;
   result?: CDPRemoteObject;
   exceptionDetails?: CDPExceptionDetails;
 }
@@ -244,8 +252,9 @@ async function executeViaCdp(
     if (response?.exceptionDetails) {
       return {
         ok: false,
-        engine: 'cdp',
+        engine: PRIMARY_ENGINE,
         error: parseExceptionDetails(response.exceptionDetails),
+        isolatedWorld: response.isolatedWorld,
       };
     }
 
@@ -255,16 +264,17 @@ async function executeViaCdp(
 
     return {
       ok: true,
-      engine: 'cdp',
+      engine: PRIMARY_ENGINE,
       output: sanitized.text,
       truncated: sanitized.truncated,
       redacted: sanitized.redacted,
+      isolatedWorld: response.isolatedWorld,
     };
   } catch (error) {
     if (isTimeoutError(error)) {
       return {
         ok: false,
-        engine: 'cdp',
+        engine: PRIMARY_ENGINE,
         error: { kind: 'timeout', message: error.message },
       };
     }
@@ -273,7 +283,7 @@ async function executeViaCdp(
       const message = sanitizeText(error instanceof Error ? error.message : String(error)).text;
       return {
         ok: false,
-        engine: 'cdp',
+        engine: PRIMARY_ENGINE,
         error: { kind: 'debugger_conflict', message },
       };
     }
@@ -281,7 +291,7 @@ async function executeViaCdp(
     const message = sanitizeText(error instanceof Error ? error.message : String(error)).text;
     return {
       ok: false,
-      engine: 'cdp',
+      engine: PRIMARY_ENGINE,
       error: { kind: 'cdp_error', message },
     };
   }
@@ -437,13 +447,19 @@ class JavaScriptTool extends BaseBrowserToolExecutor {
       // Try CDP execution first
       const cdpResult = await executeViaCdp(tabId, code, options);
 
+      if (cdpResult.isolatedWorld) {
+        warnings.push(
+          'The page CSP blocks eval, so the code ran in the ISOLATED content-script world: the DOM is available, page globals only through window.wrappedJSObject.',
+        );
+      }
+
       if (cdpResult.ok) {
-        return this.buildSuccessResponse(tabId, cdpResult, startTime);
+        return this.buildSuccessResponse(tabId, cdpResult, startTime, warnings);
       }
 
       // If not a debugger conflict, return the CDP error
       if (cdpResult.error.kind !== 'debugger_conflict') {
-        return this.buildErrorResponse(tabId, cdpResult, startTime);
+        return this.buildErrorResponse(tabId, cdpResult, startTime, warnings);
       }
 
       // Debugger conflict - fallback to scripting API
