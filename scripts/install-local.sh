@@ -7,7 +7,7 @@
 #   scripts/install-local.sh            build + install both
 #   scripts/install-local.sh --native   native host only
 #   scripts/install-local.sh --ext      extension only
-#   scripts/install-local.sh --firefox  Firefox / Zen: build the xpi, deploy + register its bridge (port 12307).
+#   scripts/install-local.sh --firefox  Firefox / Zen: build the xpi, deploy + register its bridge (port 12308).
 #                                       Does not touch the Chrome/Arc bridge, manifests or extension.
 #   scripts/install-local.sh --package  build + write release artifacts to ./dist-release (no install)
 set -euo pipefail

@@ -25,13 +25,15 @@
       const requestId = `req-${Date.now()}-${Math.random()}`;
       pendingRequests.set(requestId, sendResponse);
 
+      const detail = {
+        action: request.action,
+        payload: request.payload,
+        requestId: requestId,
+      };
       window.dispatchEvent(
         new CustomEvent(EVENT_NAME.EXECUTE, {
-          detail: {
-            action: request.action,
-            payload: request.payload,
-            requestId: requestId,
-          },
+          // Firefox: page code can't read content script objects unless they are cloned
+          detail: typeof cloneInto === 'function' ? cloneInto(detail, window) : detail,
         }),
       );
       return true; // Async response is expected.
@@ -44,7 +46,8 @@
 
   // Listen for responses coming back from the MAIN world.
   const responseHandler = (event) => {
-    const { requestId, data, error } = event.detail;
+    const { requestId, data, error } =
+      typeof event.detail === 'string' ? JSON.parse(event.detail) : event.detail;
     if (pendingRequests.has(requestId)) {
       const sendResponse = pendingRequests.get(requestId);
       sendResponse({ data, error });

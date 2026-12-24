@@ -47,3 +47,6 @@ CLAUDE.md
 
 .docs/
 .claude/dist-release/
+
+dist-zen
+dist-release

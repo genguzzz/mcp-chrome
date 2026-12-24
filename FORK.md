@@ -53,8 +53,8 @@ scripts/install-local.sh --package  # build release artifacts into ./dist-releas
 
 `scripts/install-local.sh --firefox` builds the MV2 xpi, deploys a separate bridge
 (`~/.local/share/mcp-chrome-bridge-firefox`) and registers it for Firefox-family browsers. The Chrome/Arc
-bridge, manifests and extension are left alone, and both can run at once: Firefox/Zen uses port **12307**
-(`http://127.0.0.1:12307/mcp`).
+bridge, manifests and extension are left alone, and both can run at once: Firefox/Zen uses port **12308**
+(`http://127.0.0.1:12308/mcp`).
 
 - xpi: `~/Library/Application Support/mcp-chrome/mcp-chrome-firefox.xpi`. It is unsigned: Zen only installs it
   permanently with `xpinstall.signatures.required=false`; otherwise load it from `about:debugging` (gone after restart).

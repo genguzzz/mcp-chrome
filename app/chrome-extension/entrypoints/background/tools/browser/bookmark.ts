@@ -2,6 +2,10 @@ import { createErrorResponse, ToolResult } from '@/common/tool-handler';
 import { BaseBrowserToolExecutor } from '../base-browser';
 import { TOOL_NAMES } from 'chrome-mcp-shared';
 import { getMessage } from '@/utils/i18n';
+import { IS_FIREFOX } from '@/utils/browser-env';
+
+const BOOKMARKS_ROOT_ID = IS_FIREFOX ? 'root________' : '0';
+const BOOKMARKS_BAR_ID = IS_FIREFOX ? 'toolbar_____' : '1';
 
 /**
  * Bookmark search tool parameters interface
@@ -95,7 +99,7 @@ async function findFolderByPathOrId(
     .filter((p) => p.length > 0);
   if (pathParts.length === 0) return null;
 
-  const rootChildren = await chrome.bookmarks.getChildren('0');
+  const rootChildren = await chrome.bookmarks.getChildren(BOOKMARKS_ROOT_ID);
 
   let currentNodes = rootChildren;
   let foundFolder: chrome.bookmarks.BookmarkTreeNode | null = null;
@@ -148,7 +152,7 @@ async function createFolderPath(
   // If no parent ID specified, use "Bookmarks Bar" folder
   let currentParentId: string = parentId || '';
   if (!currentParentId) {
-    const rootChildren = await chrome.bookmarks.getChildren('0');
+    const rootChildren = await chrome.bookmarks.getChildren(BOOKMARKS_ROOT_ID);
     // Find "Bookmarks Bar" folder (usually ID is '1', but search by title for compatibility)
     const bookmarkBarFolder = rootChildren.find(
       (node) =>
@@ -157,7 +161,7 @@ async function createFolderPath(
           node.title === 'Bookmarks bar' ||
           node.title === 'Bookmarks Bar'),
     );
-    currentParentId = bookmarkBarFolder?.id || '1'; // fallback to default ID
+    currentParentId = bookmarkBarFolder?.id || BOOKMARKS_BAR_ID; // fallback to default ID
   }
 
   let currentFolder: chrome.bookmarks.BookmarkTreeNode | null = null;
@@ -431,7 +435,7 @@ class BookmarkAddTool extends BaseBrowserToolExecutor {
         }
       } else {
         // If no parentId specified, default to "Bookmarks Bar"
-        const rootChildren = await chrome.bookmarks.getChildren('0');
+        const rootChildren = await chrome.bookmarks.getChildren(BOOKMARKS_ROOT_ID);
         const bookmarkBarFolder = rootChildren.find(
           (node) =>
             !node.url &&
@@ -439,7 +443,7 @@ class BookmarkAddTool extends BaseBrowserToolExecutor {
               node.title === 'Bookmarks bar' ||
               node.title === 'Bookmarks Bar'),
         );
-        actualParentId = bookmarkBarFolder?.id || '1'; // fallback to default ID
+        actualParentId = bookmarkBarFolder?.id || BOOKMARKS_BAR_ID; // fallback to default ID
       }
       // If actualParentId is still undefined, chrome.bookmarks.create will use default "Other Bookmarks", but we've set Bookmarks Bar
 
